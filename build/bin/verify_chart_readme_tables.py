@@ -126,7 +126,7 @@ def validate_root_chart(chart_dir: Path, readme_entries):
         if not template_path.is_file():
             continue
         app_kinds = classify_root_template(template_path)
-        if not app_kinds:
+        if not app_kinds and "(PreSync hook)" not in entry["application_name"]:
             errors.append(f"{chart_dir}: template {entry['template']} does not define Application/ApplicationSet")
         if len(app_kinds) > 1:
             errors.append(f"{chart_dir}: template {entry['template']} defines multiple app kinds {app_kinds}; README expects one row per template")

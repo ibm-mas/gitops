@@ -229,6 +229,7 @@ The following table lists all ArgoCD applications defined in the templates folde
 | Template File | Application Name | Cluster Admin Role | Application Admin Role | Both Roles | Sync Wave |
 |--------------|------------------|-------------------|----------------------|------------|-----------|
 | [`000-ibm-sync-resources.yaml`](templates/000-ibm-sync-resources.yaml) | syncres | | | ✓ | 000 |
+| [`000-presync-deployment-started-slack.yaml`](templates/000-presync-deployment-started-slack.yaml) | presync-deploy-notify (PreSync hook) | | | ✓ | PreSync hook (waves -100 to -98), only when `deployment_notifications.enabled` |
 | [`010-ibm-sync-jobs.yaml`](templates/010-ibm-sync-jobs.yaml) | syncjobs | | | ✓ | 010 |
 | [`100-ibm-sls-app.yaml`](templates/100-ibm-sls-app.yaml) | sls | | | ✓ | 100 |
 | [`101-ibm-sync-jobs-cp4d.yaml`](templates/101-ibm-sync-jobs-cp4d.yaml) | syncjobs.cp4d | ✓ | | | 101 |

@@ -199,6 +199,28 @@ Each MAS component (SLS, Suite, Db2, CP4D, applications) has its own set of conf
 | `mas_deployment_progression` | Enable deployment progression reporting | `true` |
 | `mas_usability_metrics` | Enable usability metrics reporting | `true` |
 | `run_sanity_test` | Run sanity tests after deployment | `false` |
+| `deployment_notifications.enabled` | Post a "Deployment Started" Slack message from a PreSync hook Job (see below) | `false` |
+
+### Deployment Started Slack Notification
+
+When `deployment_notifications.enabled` is `true`, the chart renders a PreSync hook (NetworkPolicy, ServiceAccount, Role, RoleBinding and Job `presync-deploy-notify-job`) in the ArgoCD namespace. It runs at the start of every sync of the `instance.<cluster>.<instance>` Application and posts the standard deployment update message of `SlackUtil.postDeploymentUpdate` (python-devops, `mas-devops-notify-slack --action deployment-update`): title `Deployment update for tenant “<tenant>”: Deployment Started`, the Instance ID, Domain, Deployed by and Channel fields, and the Console and ArgoCD links. The Job requires a CLI image that contains `mas-devops-notify-slack --action deployment-update` (python-devops PR #559, MASCORE-21754). On older CLI images it logs a warning and skips the notification. The Job never fails the sync.
+
+The Slack incoming-webhook URL is read from a Secret in the ArgoCD namespace, never from values:
+
+```bash
+oc create secret generic deployment-notifications-slack -n openshift-gitops --from-literal=webhook-url='<slack webhook url>'
+```
+
+| Value Path | Description | Default |
+|------------|-------------|---------|
+| `deployment_notifications.enabled` | Enable the PreSync notification | `false` |
+| `deployment_notifications.sre_slack_handle` | Slack ID to @-mention as "Deployed by" (temporary placeholder until the Argo CD user to Slack user mapping exists) | `U08BUJPM8NB` |
+| `deployment_notifications.console_url` | Console URL shown in the message | `https://admin.<mas_domain>` |
+| `deployment_notifications.argocd_url` | ArgoCD URL shown in the message | `https://<route openshift-gitops-server host>` |
+| `deployment_notifications.webhook_secret_name` | Secret holding the webhook URL | `deployment-notifications-slack` |
+| `deployment_notifications.webhook_secret_key` | Key within the Secret | `webhook-url` |
+| `deployment_notifications.timeout_seconds` | Job `activeDeadlineSeconds` (includes the CLI image pull time) | `600` |
+| `deployment_notifications.run_as_user` | Numeric UID for the Job. Leave unset on OpenShift (the SCC assigns one); required on plain Kubernetes because the CLI image's default user is the non-numeric `root` | unset |
 
 ## ArgoCD Applications
 

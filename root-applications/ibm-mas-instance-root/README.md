@@ -199,11 +199,26 @@ Each MAS component (SLS, Suite, Db2, CP4D, applications) has its own set of conf
 | `mas_deployment_progression` | Enable deployment progression reporting | `true` |
 | `mas_usability_metrics` | Enable usability metrics reporting | `true` |
 | `run_sanity_test` | Run sanity tests after deployment | `false` |
-| `deployment_notifications.enabled` | Post a "Deployment Started" Slack message from a PreSync hook Job (see below) | `false` |
+| `deployment_notifications.enabled` | Post "Deployment Started", "Deployment Completed" and "Deployment Failed" Slack messages from ArgoCD hook Jobs (see below) | `false` |
 
-### Deployment Started Slack Notification
+### Deployment Status Slack Notifications
 
-When `deployment_notifications.enabled` is `true`, the chart renders a PreSync hook (NetworkPolicy, ServiceAccount, Role, RoleBinding and Job `presync-deploy-notify-job`) in the ArgoCD namespace. It runs at the start of every sync of the `instance.<cluster>.<instance>` Application and posts the standard deployment update message of `SlackUtil.postDeploymentUpdate` (python-devops, `mas-devops-notify-slack --action deployment-update`): title `Deployment update for tenant “<tenant>”: Deployment Started`, the Instance ID, Domain, Deployed by and Channel fields, and the Console and ArgoCD links. The Job requires a CLI image that contains `mas-devops-notify-slack --action deployment-update` (python-devops PR #559, MASCORE-21754). On older CLI images it logs a warning and skips the notification. The Job never fails the sync.
+When `deployment_notifications.enabled` is `true`, the chart renders three sets of hooks (NetworkPolicy, ServiceAccount, Role, RoleBinding and Job) in the ArgoCD namespace, for every sync of the `instance.<cluster>.<instance>` Application:
+
+| Hook | Job | Message state | Colour |
+|------|-----|---------------|--------|
+| PreSync | `presync-deploy-notify-job` | `Deployment Started` | green |
+| PostSync | `postsync-deploy-notify-job` | `Deployment Completed` | green |
+| SyncFail | `syncfail-deploy-notify-job` | `Deployment Failed` (the failure reason is written to the Job log) | red |
+
+Each Job posts the standard deployment update message of `SlackUtil.postDeploymentUpdate` (python-devops, `mas-devops-notify-slack --action deployment-update`): title `Deployment update for tenant “<tenant>”: <state>`, the Instance ID, Domain, Deployed by and Channel fields, and the Console and ArgoCD links. The Jobs require a CLI image that contains `mas-devops-notify-slack --action deployment-update` (python-devops PR #559, MASCORE-21754). On older CLI images they log a warning and skip the notification. The Jobs never fail the sync.
+
+**Deployed by** is the ArgoCD user that started the sync (`operation.initiatedBy.username` of the Application). If the optional ConfigMap `deployment-notifications-users` in the ArgoCD namespace has a `users.json` key mapping that user to a Slack ID, the person is @-mentioned, otherwise the plain username is shown. For automated syncs (no user) the `sre_slack_handle` value is used:
+
+```bash
+oc create configmap deployment-notifications-users -n openshift-gitops \
+  --from-literal=users.json='{"jane@example.com": "U0123ABCD"}'
+```
 
 The Slack incoming-webhook URL is read from a Secret in the ArgoCD namespace, never from values:
 
@@ -214,7 +229,8 @@ oc create secret generic deployment-notifications-slack -n openshift-gitops --fr
 | Value Path | Description | Default |
 |------------|-------------|---------|
 | `deployment_notifications.enabled` | Enable the PreSync notification | `false` |
-| `deployment_notifications.sre_slack_handle` | Slack ID to @-mention as "Deployed by" (temporary placeholder until the Argo CD user to Slack user mapping exists) | `U08BUJPM8NB` |
+| `deployment_notifications.sre_slack_handle` | Slack ID to @-mention as "Deployed by" for automated syncs, or when the ArgoCD user is not in the users ConfigMap | `U08BUJPM8NB` |
+| `deployment_notifications.users_configmap_name` | ConfigMap mapping ArgoCD usernames to Slack IDs (key `users.json`) | `deployment-notifications-users` |
 | `deployment_notifications.console_url` | Console URL shown in the message | `https://admin.<mas_domain>` |
 | `deployment_notifications.argocd_url` | ArgoCD URL shown in the message | `https://<route openshift-gitops-server host>` |
 | `deployment_notifications.webhook_secret_name` | Secret holding the webhook URL | `deployment-notifications-slack` |
@@ -229,7 +245,7 @@ The following table lists all ArgoCD applications defined in the templates folde
 | Template File | Application Name | Cluster Admin Role | Application Admin Role | Both Roles | Sync Wave |
 |--------------|------------------|-------------------|----------------------|------------|-----------|
 | [`000-ibm-sync-resources.yaml`](templates/000-ibm-sync-resources.yaml) | syncres | | | ✓ | 000 |
-| [`000-presync-deployment-started-slack.yaml`](templates/000-presync-deployment-started-slack.yaml) | presync-deploy-notify (PreSync hook) | | | ✓ | PreSync hook (waves -100 to -98), only when `deployment_notifications.enabled` |
+| [`000-presync-deployment-started-slack.yaml`](templates/000-presync-deployment-started-slack.yaml) | deploy-notify (PreSync, PostSync and SyncFail hooks) | | | ✓ | Hook waves -100 to -98, only when `deployment_notifications.enabled` |
 | [`010-ibm-sync-jobs.yaml`](templates/010-ibm-sync-jobs.yaml) | syncjobs | | | ✓ | 010 |
 | [`100-ibm-sls-app.yaml`](templates/100-ibm-sls-app.yaml) | sls | | | ✓ | 100 |
 | [`101-ibm-sync-jobs-cp4d.yaml`](templates/101-ibm-sync-jobs-cp4d.yaml) | syncjobs.cp4d | ✓ | | | 101 |

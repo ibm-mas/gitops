@@ -1,8 +1,12 @@
 {{- /*
-MASCORE-21755: post a "Deployment Started" message to Slack from an ArgoCD PreSync hook.
+MASCORE-21755: post deployment status messages to Slack from ArgoCD hooks.
 
-Runs once per sync of the instance root Application (instance.<cluster>.<instance>), before any
-child Application is synced. The Job NEVER fails the sync: every error path exits 0.
+For every sync of the instance root Application (instance.<cluster>.<instance>) one message is posted per phase:
+  PreSync  -> "Deployment Started"    (before any child Application is synced)
+  PostSync -> "Deployment Completed"  (after the sync succeeded and all resources are healthy)
+  SyncFail -> "Deployment Failed"     (when the sync failed)
+Each phase has its own NetworkPolicy, ServiceAccount, Role, RoleBinding and Job, named <phase>-deploy-notify-*.
+The Jobs NEVER fail the sync: every error path exits 0.
 
 Enabled with (in the instance's ibm-mas-instance-base.yaml):
   deployment_notifications:
@@ -10,6 +14,10 @@ Enabled with (in the instance's ibm-mas-instance-base.yaml):
 
 The Slack incoming-webhook URL is read from a Secret in the ArgoCD namespace
 (default name "deployment-notifications-slack", key "webhook-url"). It is never rendered into values.
+
+"Deployed by" is the ArgoCD user that started the sync (Application operation.initiatedBy). An optional
+ConfigMap in the ArgoCD namespace (default name "deployment-notifications-users", key "users.json", e.g.
+{"jane@example.com": "U0123ABCD"}) maps that user to a Slack ID so the person is @-mentioned.
 */}}
 {{- $dn := .Values.deployment_notifications | default dict }}
 {{- if $dn.enabled }}
@@ -29,11 +37,18 @@ Use the build/bin/set-cli-image-digest.sh script to update this value across all
 {{- if and (not $console) $domain }}
 {{- $console = printf "https://admin.%s" $domain }}
 {{- end }}
-{{- $sa_name := "presync-deploy-notify-sa" }}
-{{- $role_name := "presync-deploy-notify-r" }}
-{{- $rb_name := "presync-deploy-notify-rb" }}
-{{- $np_name := "presync-deploy-notify-np" }}
-{{- $job_name := "presync-deploy-notify-job" }}
+{{- $users_cm := $dn.users_configmap_name | default "deployment-notifications-users" }}
+{{- $phases := list
+      (dict "prefix" "presync"  "hook" "PreSync"  "state" "Deployment Started"   "color" "green")
+      (dict "prefix" "postsync" "hook" "PostSync" "state" "Deployment Completed" "color" "green")
+      (dict "prefix" "syncfail" "hook" "SyncFail" "state" "Deployment Failed"    "color" "red") }}
+
+{{- range $phase := $phases }}
+{{- $sa_name := printf "%s-deploy-notify-sa" $phase.prefix }}
+{{- $role_name := printf "%s-deploy-notify-r" $phase.prefix }}
+{{- $rb_name := printf "%s-deploy-notify-rb" $phase.prefix }}
+{{- $np_name := printf "%s-deploy-notify-np" $phase.prefix }}
+{{- $job_name := printf "%s-deploy-notify-job" $phase.prefix }}
 
 ---
 # Allow the Job pod to reach the K8S API and Slack
@@ -44,11 +59,11 @@ metadata:
   namespace: {{ $ns }}
   annotations:
     argocd.argoproj.io/sync-wave: "-100"
-    argocd.argoproj.io/hook: PreSync
+    argocd.argoproj.io/hook: {{ $phase.hook }}
     argocd.argoproj.io/hook-delete-policy: HookSucceeded,BeforeHookCreation
-{{- if .Values.custom_labels }}
+{{- if $.Values.custom_labels }}
   labels:
-{{ .Values.custom_labels | toYaml | indent 4 }}
+{{ $.Values.custom_labels | toYaml | indent 4 }}
 {{- end }}
 spec:
   podSelector:
@@ -67,15 +82,15 @@ metadata:
   namespace: {{ $ns }}
   annotations:
     argocd.argoproj.io/sync-wave: "-100"
-    argocd.argoproj.io/hook: PreSync
+    argocd.argoproj.io/hook: {{ $phase.hook }}
     argocd.argoproj.io/hook-delete-policy: HookSucceeded,BeforeHookCreation
-{{- if .Values.custom_labels }}
+{{- if $.Values.custom_labels }}
   labels:
-{{ .Values.custom_labels | toYaml | indent 4 }}
+{{ $.Values.custom_labels | toYaml | indent 4 }}
 {{- end }}
 
 ---
-# Read-only access to this instance's root Application and the ArgoCD route
+# Read-only access to this instance's root Application, the user mapping ConfigMap and the ArgoCD route
 kind: Role
 apiVersion: rbac.authorization.k8s.io/v1
 metadata:
@@ -83,16 +98,20 @@ metadata:
   namespace: {{ $ns }}
   annotations:
     argocd.argoproj.io/sync-wave: "-100"
-    argocd.argoproj.io/hook: PreSync
+    argocd.argoproj.io/hook: {{ $phase.hook }}
     argocd.argoproj.io/hook-delete-policy: HookSucceeded,BeforeHookCreation
-{{- if .Values.custom_labels }}
+{{- if $.Values.custom_labels }}
   labels:
-{{ .Values.custom_labels | toYaml | indent 4 }}
+{{ $.Values.custom_labels | toYaml | indent 4 }}
 {{- end }}
 rules:
   - apiGroups: ["argoproj.io"]
     resources: ["applications"]
     resourceNames: [{{ $app_name | quote }}]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: [{{ $users_cm | quote }}]
     verbs: ["get"]
   - apiGroups: ["route.openshift.io"]
     resources: ["routes"]
@@ -107,11 +126,11 @@ metadata:
   namespace: {{ $ns }}
   annotations:
     argocd.argoproj.io/sync-wave: "-99"
-    argocd.argoproj.io/hook: PreSync
+    argocd.argoproj.io/hook: {{ $phase.hook }}
     argocd.argoproj.io/hook-delete-policy: HookSucceeded,BeforeHookCreation
-{{- if .Values.custom_labels }}
+{{- if $.Values.custom_labels }}
   labels:
-{{ .Values.custom_labels | toYaml | indent 4 }}
+{{ $.Values.custom_labels | toYaml | indent 4 }}
 {{- end }}
 subjects:
   - kind: ServiceAccount
@@ -130,20 +149,20 @@ metadata:
   namespace: {{ $ns }}
   annotations:
     argocd.argoproj.io/sync-wave: "-98"
-    argocd.argoproj.io/hook: PreSync
+    argocd.argoproj.io/hook: {{ $phase.hook }}
     argocd.argoproj.io/hook-delete-policy: HookSucceeded,BeforeHookCreation
-{{- if .Values.custom_labels }}
+{{- if $.Values.custom_labels }}
   labels:
-{{ .Values.custom_labels | toYaml | indent 4 }}
+{{ $.Values.custom_labels | toYaml | indent 4 }}
 {{- end }}
 spec:
   backoffLimit: 0
   activeDeadlineSeconds: {{ $dn.timeout_seconds | default 600 }}
   template:
-{{- if .Values.custom_labels }}
+{{- if $.Values.custom_labels }}
     metadata:
       labels:
-{{ .Values.custom_labels | toYaml | indent 8 }}
+{{ $.Values.custom_labels | toYaml | indent 8 }}
 {{- end }}
     spec:
       serviceAccountName: {{ $sa_name }}
@@ -157,7 +176,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: notify
-          image: {{ .Values.cli_image_repo | default "quay.io/ibmmas/cli" }}@{{ $_cli_image_digest }}
+          image: {{ $.Values.cli_image_repo | default "quay.io/ibmmas/cli" }}@{{ $_cli_image_digest }}
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: false
@@ -187,7 +206,7 @@ spec:
             - name: TENANT_NAME
               value: {{ $tenant | quote }}
             - name: INSTANCE_ID
-              value: {{ .Values.instance.id | quote }}
+              value: {{ $.Values.instance.id | quote }}
             - name: MAS_DOMAIN
               value: {{ $domain | quote }}
             - name: MAS_CHANNEL
@@ -198,6 +217,12 @@ spec:
               value: {{ $dn.argocd_url | default "" | quote }}
             - name: SRE_SLACK_HANDLE
               value: {{ $dn.sre_slack_handle | default "" | quote }}
+            - name: USERS_CONFIGMAP
+              value: {{ $users_cm | quote }}
+            - name: STATE
+              value: {{ $phase.state | quote }}
+            - name: COLOR
+              value: {{ $phase.color | quote }}
           volumeMounts:
             - name: tmp
               mountPath: /tmp
@@ -213,20 +238,28 @@ spec:
                 exit 0
               fi
 
-              # --- Details of the sync that is starting (read from this instance's root Application) ---
+              # --- Details of the sync (read from this instance's root Application) ---
               APP_JSON=$(oc get applications.argoproj.io "${APP_NAME}" -n "${ARGO_NAMESPACE}" -o json 2>/dev/null || echo '{}')
               INITIATED_BY=$(echo "${APP_JSON}" | jq -r '.operation.initiatedBy.username // .status.operationState.operation.initiatedBy.username // empty')
               AUTOMATED=$(echo "${APP_JSON}" | jq -r '.operation.initiatedBy.automated // .status.operationState.operation.initiatedBy.automated // false')
 
-              if [ "${AUTOMATED}" = "true" ] || [ -z "${INITIATED_BY}" ]; then
-                WHO="Automated sync (ArgoCD)"
-              else
-                WHO="${INITIATED_BY}"
+              # --- Deployed by: the ArgoCD user that started the sync, mapped to a Slack ID if known ---
+              WHO=""
+              if [ "${AUTOMATED}" != "true" ] && [ -n "${INITIATED_BY}" ]; then
+                USERS_JSON=$(oc get configmap "${USERS_CONFIGMAP}" -n "${ARGO_NAMESPACE}" -o jsonpath='{.data.users\.json}' 2>/dev/null || true)
+                [ -z "${USERS_JSON}" ] && USERS_JSON='{}'
+                SLACK_ID=$(echo "${USERS_JSON}" | jq -r --arg u "${INITIATED_BY}" '.[$u] // empty' 2>/dev/null || true)
+                if [ -n "${SLACK_ID}" ]; then
+                  WHO="<@${SLACK_ID}>"
+                else
+                  WHO="${INITIATED_BY}"
+                fi
               fi
-              # Prefer an explicit Slack handle so the SRE actually gets pinged
-              if [ -n "${SRE_SLACK_HANDLE}" ]; then
+              # Automated sync (or no initiator recorded): fall back to the configured SRE handle
+              if [ -z "${WHO}" ] && [ -n "${SRE_SLACK_HANDLE}" ]; then
                 WHO="<@${SRE_SLACK_HANDLE}>"
               fi
+              [ -z "${WHO}" ] && WHO="Automated sync (ArgoCD)"
 
               ARGO_LINK="${ARGOCD_URL}"
               if [ -z "${ARGO_LINK}" ]; then
@@ -234,7 +267,10 @@ spec:
                 [ -n "${ARGO_HOST}" ] && ARGO_LINK="https://${ARGO_HOST}"
               fi
 
-              STATE="Deployment Started"
+              # For a failed sync, log why (the Slack message itself only carries the state)
+              if [ "${STATE}" = "Deployment Failed" ]; then
+                echo "Sync failure reason: $(echo "${APP_JSON}" | jq -r '.status.operationState.message // "unknown"')"
+              fi
 
               # Common Slack framework (MASCORE-21754, python-devops PR #559). Older CLI images do not have it.
               if ! python3 -c 'from mas.devops.slack import SlackUtil; SlackUtil.postDeploymentUpdate' >/dev/null 2>&1; then
@@ -242,15 +278,16 @@ spec:
                 exit 0
               fi
 
-              echo "Posting Deployment Started notification for tenant ${TENANT_NAME} (${INSTANCE_ID}) with mas-devops-notify-slack"
+              echo "Posting '${STATE}' notification for tenant ${TENANT_NAME} (${INSTANCE_ID}) with mas-devops-notify-slack"
               mas-devops-notify-slack --action deployment-update \
                 --instance-id "${INSTANCE_ID}" --domain "${MAS_DOMAIN:-n/a}" --deployed-by "${WHO}" \
                 --channel "${MAS_CHANNEL:-n/a}" --console-url "${CONSOLE_URL:-n/a}" --argocd-url "${ARGO_LINK:-n/a}" \
-                --state "${STATE}" --color green \
+                --state "${STATE}" --color "${COLOR}" \
                 && echo "Slack notification sent" || echo "WARNING: notification not delivered (not failing the sync)"
               exit 0
       volumes:
         - name: tmp
           emptyDir: {}
+{{- end }}
 {{- end }}
 

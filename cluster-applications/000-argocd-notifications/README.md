@@ -33,6 +33,11 @@ The controller forgets a trigger's "already sent" marker as soon as its conditio
 # Namespace of the ArgoCD instance (set by the cluster root from argo.namespace)
 argo_namespace: openshift-gitops
 
+# Optional. External URL of the ArgoCD UI. When set, the chart writes it to spec.context.argocdUrl
+# (set by the cluster root from notifications.argocd_url). The Slack messages use it for the link to
+# the Application. When empty the link has no host.
+argocd_url: ""
+
 # Optional. AVP reference to the Slack Incoming Webhook URL. When set, the chart adds the
 # "slack-webhook-url" key to argocd-notifications-secret (set by the cluster root from
 # notifications.slack_webhook_url). When empty, no Secret is rendered.

@@ -35,8 +35,14 @@ argo_namespace: openshift-gitops
 
 # Optional. External URL of the ArgoCD UI. When set, the chart writes it to spec.context.argocdUrl
 # (set by the cluster root from notifications.argocd_url). The Slack messages use it for the link to
-# the Application. When empty the link has no host.
+# the Application. When empty the link is left out of the messages.
 argocd_url: ""
+
+# Optional. External URL of the OpenShift web console. When set, the chart writes it to
+# spec.context.consoleUrl (set by the cluster root from notifications.console_url). The Slack messages
+# use it for a link to the console project of the Application's destination namespace. When empty the
+# link is left out.
+console_url: ""
 
 # Optional. AVP reference to the Slack Incoming Webhook URL. When set, the chart adds the
 # "slack-webhook-url" key to argocd-notifications-secret (set by the cluster root from

@@ -24,7 +24,7 @@ Increment this value whenever you make a change to an immutable field of the Job
 E.g. passing in a new environment variable.
 Included in $_job_hash (see below).
 */}}
-{{- $_job_version := "v12" }}
+{{- $_job_version := "v13" }}
 
 {{- /*
 10 char hash appended to the job name taking into account $_job_config_values, $_job_version and $_cli_image_digest
@@ -182,7 +182,9 @@ spec:
                   # Clean up legacy 5.3.x OperandRequests that are orphaned or stuck in Pending
                   if oc get operandrequest catalog-api-ibm-licensing-request -n ${CPD_INSTANCE_NAMESPACE} &>/dev/null; then
                     echo "Deleting legacy 5.3.x catalog-api-ibm-licensing-request OperandRequest in ${CPD_INSTANCE_NAMESPACE}..."
-                    oc delete operandrequest catalog-api-ibm-licensing-request -n ${CPD_INSTANCE_NAMESPACE} --ignore-not-found
+                    # Strip the finalizer first: ODLM cannot clean up this stale request (OperandRegistry not found), so a plain delete would hang forever
+                    oc patch operandrequest catalog-api-ibm-licensing-request -n ${CPD_INSTANCE_NAMESPACE} --type=merge -p '{"metadata":{"finalizers":[]}}' || true
+                    oc delete operandrequest catalog-api-ibm-licensing-request -n ${CPD_INSTANCE_NAMESPACE} --ignore-not-found --wait=false
                   fi
                 fi
 

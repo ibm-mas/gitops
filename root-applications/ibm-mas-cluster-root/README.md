@@ -211,6 +211,7 @@ These values **must** be provided by the parent ApplicationSet:
 | `notifications.slack_channel_id` | Slack channel ID | Enable Slack notifications |
 | `notifications.slack_webhook_url` | AVP reference to the Slack Incoming Webhook URL used by the custom alerts | Optional; adds the `slack-webhook-url` key to `argocd-notifications-secret` |
 | `notifications.argocd_url` | External URL of the ArgoCD UI, for example `https://openshift-gitops-server-openshift-gitops.apps.<cluster>.example.com` | Optional; written to `spec.context.argocdUrl` so the custom alerts link to the Application |
+| `notifications.console_url` | External URL of the OpenShift web console, for example `https://console-openshift-console.apps.<cluster>.example.com` | Optional; written to `spec.context.consoleUrl` so the custom alerts link to the console project of the Application's namespace |
 | `ibm_operator_catalog.mas_catalog_version` | MAS catalog version | Override default catalog version |
 | `application_admin_service_account.name` | Service account name | Custom service account configuration |
 | `application_admin_service_account.namespace` | Service account namespace | Custom service account configuration |

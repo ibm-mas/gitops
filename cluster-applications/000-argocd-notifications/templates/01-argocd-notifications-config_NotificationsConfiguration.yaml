@@ -13,6 +13,8 @@
 #                          spec.triggers."trigger.on-<stage>"
 #                          (e.g. files/stages/custom-status.yaml -> template.custom-status + trigger.on-custom-status).
 # - argocd_url          -> optional spec.context.argocdUrl, used by the templates for the link to the Application.
+# - console_url         -> optional spec.context.consoleUrl, used by the templates for the link to the OpenShift
+#                          console project of the Application's destination namespace.
 apiVersion: argoproj.io/v1alpha1
 kind: NotificationsConfiguration
 metadata:
@@ -21,9 +23,14 @@ metadata:
   annotations:
     argocd.argoproj.io/sync-options: Prune=false,Delete=false
 spec:
-{{- if .Values.argocd_url }}
+{{- if or .Values.argocd_url .Values.console_url }}
   context:
+{{- if .Values.argocd_url }}
     argocdUrl: {{ .Values.argocd_url | quote }}
+{{- end }}
+{{- if .Values.console_url }}
+    consoleUrl: {{ .Values.console_url | quote }}
+{{- end }}
 {{- end }}
   services:
 {{- range $path, $_ := .Files.Glob "files/*.yaml" }}

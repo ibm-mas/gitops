@@ -60,7 +60,8 @@ For an app without a block: pdb returns 120, sdb returns 549 and jdbc/install/co
 {{- /*
 Subscriptions to the custom failure -> recovered -> success ArgoCD notification triggers
 (on-custom-status, on-custom-status-recovered, on-custom-status-success). The triggers, templates
-and the "slack" service are defined in the argocd-notifications-cm of the ArgoCD instance.
+and the "slack" service are defined in the default-notifications-configuration NotificationsConfiguration
+of the ArgoCD instance (rendered by the operator into argocd-notifications-cm).
 Currently included only by the Maximo Manage (EAM) Applications (500 install and the 510-550 workspace config for manage).
 Include this inside the "notifications.slack_channel_id" guard of an Application's annotations.
 

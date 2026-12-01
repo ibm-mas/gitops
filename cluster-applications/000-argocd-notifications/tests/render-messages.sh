@@ -5,7 +5,7 @@
 #
 #   ./tests/render-messages.sh            validate all stages, print a summary
 #   ./tests/render-messages.sh -v         also print the rendered JSON
-#   ./tests/render-messages.sh -v -n      same, but with an app that has no labels / operationState and no argocdUrl in the context
+#   ./tests/render-messages.sh -v -n      same, but with an app that has no labels / operationState and no argocdUrl/consoleUrl in the context
 #
 # Requires: helm, python3 with PyYAML.
 set -euo pipefail
@@ -25,7 +25,7 @@ chart, work, bare = sys.argv[1], sys.argv[2], sys.argv[3] == "1"
 app = {
   "metadata": {"name": "manage.fyre-dev.acme-pr1",
                "labels": {"instance": "acme-pr1", "cluster": "fyre-dev", "masapp": "manage"}},
-  "spec": {"project": "apps", "source": {"repoURL": "https://github.com/example/gitops.git"}},
+  "spec": {"project": "apps", "destination": {"namespace": "mas-acme-pr1-manage"}, "source": {"repoURL": "https://github.com/example/gitops.git"}},
   "status": {
     "sync": {"status": "OutOfSync", "revision": "0123abc"},
     "health": {"status": "Degraded"},
@@ -37,7 +37,7 @@ app = {
 if bare:
     app["metadata"]["labels"] = {}
     app["status"].pop("operationState"); app["status"]["conditions"] = []
-values = {"app": app, "context": {} if bare else {"argocdUrl": "https://argocd.example.com"}}
+values = {"app": app, "context": {} if bare else {"argocdUrl": "https://argocd.example.com", "consoleUrl": "https://console.example.com"}}
 yaml.safe_dump(values, open(f"{work}/values.yaml", "w"))
 
 for f in sorted(glob.glob(f"{chart}/files/stages/*.yaml")):

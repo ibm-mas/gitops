@@ -5,7 +5,7 @@
 #
 #   ./tests/render-messages.sh            validate all stages, print a summary
 #   ./tests/render-messages.sh -v         also print the rendered JSON
-#   ./tests/render-messages.sh -v -n      same, but with an app that has no labels / operationState
+#   ./tests/render-messages.sh -v -n      same, but with an app that has no labels / operationState and no argocdUrl in the context
 #
 # Requires: helm, python3 with PyYAML.
 set -euo pipefail
@@ -37,7 +37,7 @@ app = {
 if bare:
     app["metadata"]["labels"] = {}
     app["status"].pop("operationState"); app["status"]["conditions"] = []
-values = {"app": app, "context": {"argocdUrl": "https://argocd.example.com"}}
+values = {"app": app, "context": {} if bare else {"argocdUrl": "https://argocd.example.com"}}
 yaml.safe_dump(values, open(f"{work}/values.yaml", "w"))
 
 for f in sorted(glob.glob(f"{chart}/files/stages/*.yaml")):

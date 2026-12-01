@@ -12,6 +12,7 @@
 #                          rendered as two entries: spec.templates."template.<stage>" and
 #                          spec.triggers."trigger.on-<stage>"
 #                          (e.g. files/stages/custom-status.yaml -> template.custom-status + trigger.on-custom-status).
+# - argocd_url          -> optional spec.context.argocdUrl, used by the templates for the link to the Application.
 apiVersion: argoproj.io/v1alpha1
 kind: NotificationsConfiguration
 metadata:
@@ -20,6 +21,10 @@ metadata:
   annotations:
     argocd.argoproj.io/sync-options: Prune=false,Delete=false
 spec:
+{{- if .Values.argocd_url }}
+  context:
+    argocdUrl: {{ .Values.argocd_url | quote }}
+{{- end }}
   services:
 {{- range $path, $_ := .Files.Glob "files/*.yaml" }}
     {{ base $path | trimSuffix ".yaml" }}: |

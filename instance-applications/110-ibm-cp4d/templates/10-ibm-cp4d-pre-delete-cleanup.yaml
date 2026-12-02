@@ -298,31 +298,39 @@ spec:
               # NotebookRuntime). Some CRs, such as the perspective ZenExtensions, also have no owner and are
               # never garbage-collected. Delete everything here, while the operators still exist.
 
-              # Delete every instance of a kind in a namespace and wait for it. Anything still present after
-              # the timeout has a finalizer that nothing is clearing (typically the owning operator is already
-              # gone), so remove the finalizers to stop it being stuck in Terminating.
-              delete_kind() {
+              # Remove the finalizers from every instance of a kind. Used for objects whose finalizer nothing
+              # is clearing (typically the owning operator is already gone), so they are not stuck in Terminating.
+              strip_finalizers() {
                 kind=$1
                 kns=$2
-                oc delete $kind --all -n $kns --ignore-not-found=true --timeout=120s || echo "$kind in $kns: delete did not finish in time"
                 for name in $(oc get $kind -n $kns -o name 2>/dev/null); do
-                  echo "$name still present in $kns after delete, removing finalizers"
+                  echo "$name still present in $kns, removing finalizers"
                   oc patch $name -n $kns --type=merge -p '{"metadata":{"finalizers":null}}' || echo "$name: finalizer removal failed"
                 done
               }
 
-              echo "Deleting service CRs in $inst_ns"
+              # Delete every instance of a kind in a namespace and wait for it. Anything still present after
+              # the timeout gets its finalizers removed.
+              delete_kind() {
+                kind=$1
+                kns=$2
+                oc delete $kind --all -n $kns --ignore-not-found=true --timeout=120s || echo "$kind in $kns: delete did not finish in time"
+                strip_finalizers $kind $kns
+              }
+
               # Leaf CRs first, then ws and the core CRs they depend on.
-              for kind in \
-                  notebookruntimes.ws.cpd.ibm.com \
-                  caservices.ca.cpd.ibm.com \
-                  spss.spssmodeler.cpd.ibm.com \
-                  wmlbases.wml.cpd.ibm.com \
-                  analyticsengines.ae.cpd.ibm.com \
-                  ws.ws.cpd.ibm.com \
-                  datarefinery.datarefinery.cpd.ibm.com \
-                  ccs.ccs.cpd.ibm.com \
-                  canvasbase.canvasbase.cpd.ibm.com; do
+              service_kinds="notebookruntimes.ws.cpd.ibm.com
+              caservices.ca.cpd.ibm.com
+              spss.spssmodeler.cpd.ibm.com
+              wmlbases.wml.cpd.ibm.com
+              analyticsengines.ae.cpd.ibm.com
+              ws.ws.cpd.ibm.com
+              datarefinery.datarefinery.cpd.ibm.com
+              ccs.ccs.cpd.ibm.com
+              canvasbase.canvasbase.cpd.ibm.com"
+
+              echo "Deleting service CRs in $inst_ns"
+              for kind in $service_kinds; do
                 delete_kind $kind $inst_ns
               done
 
@@ -375,6 +383,15 @@ spec:
                 echo "Deleting namespace $n"
                 oc delete namespace $n --ignore-not-found=true --wait=$wait --timeout=300s || echo "namespace $n: delete did not finish in time"
               }
+
+              # A service operator can re-add a finalizer, or recreate a CR, after its kind was handled above
+              # (seen with NotebookRuntime and WmlBase stuck in Terminating). Sweep the service CRs once more,
+              # now that the platform CRs are gone, so nothing blocks the namespace deletion.
+              echo "Final finalizer sweep of service CRs in $inst_ns"
+              for kind in $service_kinds; do
+                oc delete $kind --all -n $inst_ns --ignore-not-found=true --wait=false || true
+                strip_finalizers $kind $inst_ns
+              done
 
               remaining=$(oc get zenextensions.zen.cpd.ibm.com -n $inst_ns --no-headers 2>/dev/null | wc -l)
               echo "Remaining ZenExtensions: $remaining"

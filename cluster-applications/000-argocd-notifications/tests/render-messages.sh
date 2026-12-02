@@ -25,8 +25,7 @@ chart, work, bare = sys.argv[1], sys.argv[2], sys.argv[3] == "1"
 app = {
   "metadata": {"name": "manage.fyre-dev.acme-pr1",
                "labels": {"instance": "acme-pr1", "cluster": "fyre-dev", "masapp": "manage"},
-               "annotations": {"mas.ibm.com/domain": "acme-pr1.apps.example.com", "mas.ibm.com/channel": "9.2.x-dev",
-                               "mas.ibm.com/console-url": "https://admin.acme-pr1.apps.example.com"}},
+               "annotations": {"mas.ibm.com/domain": "acme-pr1.apps.example.com", "mas.ibm.com/channel": "9.2.x-dev"}},
   "spec": {"project": "apps", "destination": {"namespace": "mas-acme-pr1-manage"}, "source": {"repoURL": "https://github.com/example/gitops.git"}},
   "status": {
     "sync": {"status": "OutOfSync", "revision": "0123abc"},

@@ -213,7 +213,7 @@ When `deployment_notifications.enabled` is `true`, the chart renders three sets 
 
 Each Job posts the standard deployment update message of `SlackUtil.postDeploymentUpdate` (python-devops, `mas-devops-notify-slack --action deployment-update`): title `Deployment update for tenant “<tenant>”: <state>`, the Instance ID, Domain, Deployed by and Channel fields, and the Console and ArgoCD links. The Jobs require a CLI image that contains `mas-devops-notify-slack --action deployment-update` (python-devops PR #559, MASCORE-21754). On older CLI images they log a warning and skip the notification. The Jobs never fail the sync.
 
-**Deployed by** is the ArgoCD user that started the sync (`operation.initiatedBy.username` of the Application). If the optional ConfigMap `deployment-notifications-users` in the ArgoCD namespace has a `users.json` key mapping that user to a Slack ID, the person is @-mentioned, otherwise the plain username is shown. For automated syncs (no user) the `sre_slack_handle` value is used:
+**Deployed by** is the ArgoCD user that started the sync (`operation.initiatedBy.username` of the Application). If the optional ConfigMap `deployment-notifications-users` in the ArgoCD namespace has a `users.json` key mapping that user to a Slack ID, the person is @-mentioned, otherwise the plain username is shown. For automated syncs (no user) the optional `sre_slack_handle` value is used, and if it is empty the message shows "Automated sync (ArgoCD)":
 
 ```bash
 oc create configmap deployment-notifications-users -n openshift-gitops \
@@ -229,7 +229,7 @@ oc create secret generic deployment-notifications-slack -n openshift-gitops --fr
 | Value Path | Description | Default |
 |------------|-------------|---------|
 | `deployment_notifications.enabled` | Enable the PreSync notification | `false` |
-| `deployment_notifications.sre_slack_handle` | Slack ID to @-mention as "Deployed by" for automated syncs, or when the ArgoCD user is not in the users ConfigMap | `U08BUJPM8NB` |
+| `deployment_notifications.sre_slack_handle` | Optional Slack ID to @-mention as "Deployed by" for syncs that have no ArgoCD user (automated syncs) | `""` |
 | `deployment_notifications.users_configmap_name` | ConfigMap mapping ArgoCD usernames to Slack IDs (key `users.json`) | `deployment-notifications-users` |
 | `deployment_notifications.console_url` | Console URL shown in the message | `https://admin.<mas_domain>` |
 | `deployment_notifications.argocd_url` | ArgoCD URL shown in the message | `https://<route openshift-gitops-server host>` |

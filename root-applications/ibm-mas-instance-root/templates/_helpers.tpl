@@ -64,7 +64,7 @@ and the "slack" service are defined in the default-notifications-configuration N
 of the ArgoCD instance (rendered by the operator into argocd-notifications-cm).
 Currently included only by the Maximo Manage (EAM) Applications (500 install and the 510-550 workspace config for manage).
 Include this inside the "notifications.slack_channel_id" guard of an Application's annotations.
-Also sets the per-instance annotations the Slack messages read (mas.ibm.com/domain and mas.ibm.com/channel),
+Also sets the per-instance annotations the Slack messages read (mas.ibm.com/domain, mas.ibm.com/channel and mas.ibm.com/console-url),
 using the same sources as the deployment update hook (000-presync-deployment-started-slack.yaml); an annotation is omitted when its value is empty.
 
 Arguments: the chart root context ($)
@@ -75,10 +75,15 @@ notifications.argoproj.io/subscribe.on-custom-status-recovered.slack: {{ .Values
 notifications.argoproj.io/subscribe.on-custom-status-success.slack: {{ .Values.notifications.slack_channel_id }}
 {{- $suite := .Values.ibm_mas_suite | default dict }}
 {{- $domain := $suite.mas_domain | default $suite.domain | default "" }}
+{{- $console := (.Values.deployment_notifications | default dict).console_url | default "" }}
+{{- if and (not $console) $domain }}{{- $console = printf "https://admin.%s" $domain }}{{- end }}
 {{- if $domain }}
 mas.ibm.com/domain: {{ $domain | quote }}
 {{- end }}
 {{- if $suite.mas_channel }}
 mas.ibm.com/channel: {{ $suite.mas_channel | quote }}
+{{- end }}
+{{- if $console }}
+mas.ibm.com/console-url: {{ $console | quote }}
 {{- end }}
 {{- end }}

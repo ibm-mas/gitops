@@ -25,6 +25,10 @@ Three alerts are sent, in order: failure -> recovered -> success.
 
 The controller forgets a trigger's "already sent" marker as soon as its condition turns false. The markers live in the `notified.notifications.argoproj.io` application annotation, so each stage latches (stays true after it fires) until the next stage has been sent, and the next stage requires the previous marker to exist. This enforces the order and sends each alert once. After success the latches release and the next failure alerts again.
 
+## Message fields
+
+Each message shows Instance ID, Domain, Deployed by, Channel, Sync Status and Health Status, then the Repository, Revision, Console (MAS admin URL) and ArgoCD lines. Domain, Channel and Console are per instance, so the instance root sets them as annotations on the subscribed Application (`mas.ibm.com/domain`, `mas.ibm.com/channel`, `mas.ibm.com/console-url`) from `ibm_mas_suite.mas_domain`/`domain`, `ibm_mas_suite.mas_channel` and `deployment_notifications.console_url` (default `https://admin.<domain>`), and the templates read them from `.app.metadata.annotations`. A missing Domain or Channel shows `n/a`; a missing Console line is left out.
+
 ## Configuration
 
 ### Values
@@ -36,13 +40,12 @@ argo_namespace: openshift-gitops
 # Optional. External URL of the ArgoCD UI. When set, the chart writes it to spec.context.argocdUrl
 # (set by the cluster root from notifications.argocd_url, or derived as
 # https://openshift-gitops-server-<argo.namespace>.<cluster.domain> when that is not set). The Slack
-# messages use it for the link to the Application. When empty the link is left out of the messages.
+# messages show it as the "ArgoCD:" line. When empty the line is left out of the messages.
 argocd_url: ""
 
 # Optional. External URL of the OpenShift web console. When set, the chart writes it to
-# spec.context.consoleUrl (set by the cluster root as https://console-openshift-console.<cluster.domain>). The Slack messages
-# use it for a link to the console project of the Application's destination namespace. When empty the
-# link is left out.
+# spec.context.consoleUrl (set by the cluster root as https://console-openshift-console.<cluster.domain>). It is available to the
+# templates as .context.consoleUrl; the Slack messages show the MAS admin console instead (see below).
 console_url: ""
 
 # Optional. AVP reference to the Slack Incoming Webhook URL. When set, the chart adds the

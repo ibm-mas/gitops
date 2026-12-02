@@ -34,8 +34,9 @@ The controller forgets a trigger's "already sent" marker as soon as its conditio
 argo_namespace: openshift-gitops
 
 # Optional. External URL of the ArgoCD UI. When set, the chart writes it to spec.context.argocdUrl
-# (set by the cluster root from notifications.argocd_url). The Slack messages use it for the link to
-# the Application. When empty the link is left out of the messages.
+# (set by the cluster root from notifications.argocd_url, or derived as
+# https://openshift-gitops-server-<argo.namespace>.<cluster.domain> when that is not set). The Slack
+# messages use it for the link to the Application. When empty the link is left out of the messages.
 argocd_url: ""
 
 # Optional. External URL of the OpenShift web console. When set, the chart writes it to

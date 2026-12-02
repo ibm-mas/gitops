@@ -1,0 +1,188 @@
+{{- /*
+PreDelete cleanup of the CPD service CRs, for every CPD version.
+
+The CPD service apps (wsl, wml, spark, spss, cognos) are separate ArgoCD Applications from cp4d. When one is deleted,
+its operator can be removed while its CR still carries a finalizer that only that operator can clear. The CR is then
+stuck in Terminating and blocks the deprovision (seen on noble8 with NotebookRuntime, WmlBase and AnalyticsEngine).
+The cp4d PreDelete hook cannot help, because cp4d is deleted after the service apps.
+
+This Application owns nothing but a PreDelete hook. It sits at sync wave 124, above every service app (119 to 123), so
+that it is intended to be deleted before them and the hook runs while the operators still exist. The Job deletes the
+service CRs, gives the operators 2 minutes to remove them gracefully, then removes the finalizers of anything left.
+Removing a finalizer needs only the CR, not the operator, so it works even if the operator is already gone.
+
+The hook objects live in the instance syncres namespace, which is not deleted by this chart or by the cp4d cleanup.
+*/}}
+{{- /*
+Use the build/bin/set-cli-image-digest.sh script to update this value across all charts.
+*/}}
+{{- $_cli_image_digest := "sha256:557ed289820a6919915b336ec034dc1d0c9613aa7f8b83667ee3a89ba22c8364" }}
+{{- $sa_name := "cpd-svc-cleanup-sa" }}
+{{- $role_name := "cpd-svc-cleanup-r" }}
+{{- $inst_ns := .Values.cpd_instance_namespace }}
+{{- $hook_ns := printf "mas-%s-syncres" .Values.instance_id }}
+
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $sa_name }}
+  namespace: {{ $hook_ns }}
+  annotations:
+    argocd.argoproj.io/hook: PreDelete
+    argocd.argoproj.io/hook-delete-policy: HookSucceeded,HookFailed,BeforeHookCreation
+{{- if .Values.custom_labels }}
+  labels:
+{{ .Values.custom_labels | toYaml | indent 4 }}
+{{- end }}
+
+---
+kind: Role
+apiVersion: rbac.authorization.k8s.io/v1
+metadata:
+  name: {{ $role_name }}
+  namespace: {{ $inst_ns }}
+  annotations:
+    argocd.argoproj.io/hook: PreDelete
+    argocd.argoproj.io/hook-delete-policy: HookSucceeded,HookFailed,BeforeHookCreation
+{{- if .Values.custom_labels }}
+  labels:
+{{ .Values.custom_labels | toYaml | indent 4 }}
+{{- end }}
+rules:
+  - verbs:
+      - get
+      - list
+      - delete
+      - deletecollection
+      - patch
+    apiGroups:
+      - ws.cpd.ibm.com
+      - ccs.cpd.ibm.com
+      - datarefinery.cpd.ibm.com
+      - ca.cpd.ibm.com
+      - spssmodeler.cpd.ibm.com
+      - wml.cpd.ibm.com
+      - ae.cpd.ibm.com
+      - canvasbase.cpd.ibm.com
+    resources:
+      - ws
+      - notebookruntimes
+      - ccs
+      - datarefinery
+      - caservices
+      - spss
+      - wmlbases
+      - analyticsengines
+      - canvasbase
+
+---
+kind: RoleBinding
+apiVersion: rbac.authorization.k8s.io/v1
+metadata:
+  name: {{ $role_name }}
+  namespace: {{ $inst_ns }}
+  annotations:
+    argocd.argoproj.io/hook: PreDelete
+    argocd.argoproj.io/hook-delete-policy: HookSucceeded,HookFailed,BeforeHookCreation
+{{- if .Values.custom_labels }}
+  labels:
+{{ .Values.custom_labels | toYaml | indent 4 }}
+{{- end }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $sa_name }}
+    namespace: {{ $hook_ns }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $role_name }}
+
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: cpd-service-cr-finalizer-cleanup
+  namespace: {{ $hook_ns }}
+  annotations:
+    argocd.argoproj.io/hook: PreDelete
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+{{- if .Values.custom_labels }}
+  labels:
+{{ .Values.custom_labels | toYaml | indent 4 }}
+{{- end }}
+spec:
+  backoffLimit: 2
+  activeDeadlineSeconds: 900
+  template:
+{{- if .Values.custom_labels }}
+    metadata:
+      labels:
+{{ .Values.custom_labels | toYaml | indent 8 }}
+{{- end }}
+    spec:
+      serviceAccountName: {{ $sa_name }}
+      restartPolicy: OnFailure
+      securityContext:
+        runAsNonRoot: true
+      containers:
+        - name: cleanup
+          image: {{ .Values.cli_image_repo | default "quay.io/ibmmas/cli" }}@{{ $_cli_image_digest }}
+          imagePullPolicy: IfNotPresent
+          resources:
+            limits:
+              cpu: 200m
+              memory: 512Mi
+            requests:
+              cpu: 10m
+              memory: 64Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          env:
+            - name: CPD_INSTANCE_NAMESPACE
+              value: {{ $inst_ns }}
+          command:
+            - /bin/bash
+            - -c
+            - |
+              inst_ns=${CPD_INSTANCE_NAMESPACE}
+
+              # Leaf CRs first, then ws and the core CRs they depend on.
+              service_kinds="notebookruntimes.ws.cpd.ibm.com
+              caservices.ca.cpd.ibm.com
+              spss.spssmodeler.cpd.ibm.com
+              wmlbases.wml.cpd.ibm.com
+              analyticsengines.ae.cpd.ibm.com
+              ws.ws.cpd.ibm.com
+              datarefinery.datarefinery.cpd.ibm.com
+              ccs.ccs.cpd.ibm.com
+              canvasbase.canvasbase.cpd.ibm.com"
+
+              remaining() {
+                for kind in $service_kinds; do
+                  oc get $kind -n $inst_ns -o name 2>/dev/null
+                done
+              }
+
+              echo "Deleting CPD service CRs in $inst_ns"
+              for kind in $service_kinds; do
+                oc delete $kind --all -n $inst_ns --ignore-not-found=true --wait=false || echo "$kind: delete failed"
+              done
+
+              # Give the operators a chance to remove the CRs gracefully.
+              for i in $(seq 1 12); do
+                [ -z "$(remaining)" ] && break
+                echo "Waiting for service CRs to be removed ($i/12)"
+                sleep 10
+              done
+
+              # Anything left has a finalizer that nothing is clearing, typically because the owning operator
+              # is already gone. Remove the finalizers so the CR cannot block the deprovision.
+              for name in $(remaining); do
+                echo "$name still present in $inst_ns, removing finalizers"
+                oc patch $name -n $inst_ns --type=merge -p '{"metadata":{"finalizers":null}}' || echo "$name: finalizer removal failed"
+              done
+
+              echo "Remaining service CRs: $(remaining | wc -l)"

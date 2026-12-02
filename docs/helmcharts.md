@@ -94,6 +94,7 @@ The {{ aiservice_instance_root_chart() }} also contains an ApplicationSet:
 | IBM Sync Jobs | {{ gitops_repo_file_link("root-applications/ibm-mas-instance-root/templates/010-ibm-sync-jobs.yaml", "010-ibm-sync-jobs.yaml") }} | [010-ibm-sync-jobs](charts/010-ibm-sync-jobs.md) |
 | IBM Sync Jobs CP4D | {{ gitops_repo_file_link("root-applications/ibm-mas-instance-root/templates/101-ibm-sync-jobs-cp4d.yaml", "101-ibm-sync-jobs-cp4d.yaml") }} | [101-ibm-sync-jobs-cp4d](charts/101-ibm-sync-jobs-cp4d.md) |
 | Post Sync Job CP4D Services | {{ gitops_repo_file_link("root-applications/ibm-mas-instance-root/templates/121-ibm-post-sync-job-cp4d-services.yaml", "121-ibm-post-sync-job-cp4d-services.yaml") }} | [121-ibm-post-sync-job-cp4d-services](charts/121-ibm-post-sync-job-cp4d-services.md) |
+| CPD Service Cleanup | {{ gitops_repo_file_link("root-applications/ibm-mas-instance-root/templates/124-ibm-cpd-service-cleanup-app.yaml", "124-ibm-cpd-service-cleanup-app.yaml") }} | [124-ibm-cpd-service-cleanup](charts/124-ibm-cpd-service-cleanup.md) |
 | IBM Post Sync Jobs | {{ gitops_repo_file_link("root-applications/ibm-mas-instance-root/templates/600-ibm-post-sync-jobs.yaml", "600-ibm-post-sync-jobs.yaml") }} | [600-ibm-post-sync-jobs](charts/600-ibm-post-sync-jobs.md) |
 
 ##### Instance-level MAS dependencies:

@@ -1,0 +1,60 @@
+{{- if and (not (empty .Values.ibm_cp4d)) (.Values.cluster_admin_role) }}
+---
+# CPD service CR cleanup. Owns only a PreDelete hook that removes stuck finalizers from the service CRs
+# (all CPD versions). Wave 124 is above every service app (119 to 123) so it is deleted before them.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: cpd-service-cleanup.{{ .Values.cluster.id }}.{{ .Values.instance.id }}
+  namespace: {{ .Values.argo.namespace }}
+  labels:
+    environment: '{{ .Values.account.id }}'
+    region: '{{ .Values.region.id }}'
+    cluster: '{{ .Values.cluster.id }}'
+    {{- if .Values.argo.instance }}
+    argocd.argoproj.io/instance: '{{ .Values.argo.instance }}'
+    {{- end }}
+    instance: '{{ .Values.instance.id }}'
+  annotations:
+    argocd.argoproj.io/sync-wave: "124"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: "{{ .Values.argo.projects.apps }}"
+  destination:
+    server: {{ .Values.cluster.url }}
+    namespace: mas-{{ .Values.instance.id }}-syncres
+  source:
+    repoURL: "{{ .Values.source.repo_url }}"
+    path: instance-applications/124-ibm-cpd-service-cleanup
+    targetRevision: "{{ .Values.source.revision }}"
+    plugin:
+      name: {{ .Values.avp.name }}
+      env:
+        - name: {{ .Values.avp.values_varname }}
+          value: |
+            instance_id: "{{ .Values.instance.id }}"
+            cli_image_repo: {{ .Values.cli_image_repo }}
+            cluster_admin_role: {{ .Values.cluster_admin_role }}
+            application_admin_role: {{ .Values.application_admin_role }}
+            cpd_instance_namespace: "{{ .Values.ibm_cp4d.cpd_instance_namespace }}"
+            {{- if .Values.custom_labels }}
+            custom_labels: {{ .Values.custom_labels | toYaml | nindent 14 }}
+            {{- end }}
+        - name: ARGOCD_APP_NAME
+          value: cpdservicecleanupapp
+        {{- if not (empty .Values.avp.secret) }}
+        - name: AVP_SECRET
+          value: {{ .Values.avp.secret }}
+        {{- end }}
+  syncPolicy:
+    automated:
+      {{- if .Values.auto_delete }}
+      prune: true
+      {{- end }}
+      selfHeal: true
+    retry:
+      limit: 20
+    syncOptions:
+      - CreateNamespace=false
+{{- end }}

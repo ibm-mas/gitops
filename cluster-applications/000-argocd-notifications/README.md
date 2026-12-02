@@ -39,7 +39,7 @@ argo_namespace: openshift-gitops
 argocd_url: ""
 
 # Optional. External URL of the OpenShift web console. When set, the chart writes it to
-# spec.context.consoleUrl (set by the cluster root from notifications.console_url). The Slack messages
+# spec.context.consoleUrl (set by the cluster root as https://console-openshift-console.<cluster.domain>). The Slack messages
 # use it for a link to the console project of the Application's destination namespace. When empty the
 # link is left out.
 console_url: ""

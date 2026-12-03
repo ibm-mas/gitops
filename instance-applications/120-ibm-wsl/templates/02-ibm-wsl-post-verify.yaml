@@ -24,7 +24,7 @@ Increment this value whenever you make a change to an immutable field of the Job
 E.g. passing in a new environment variable.
 Included in $_job_hash (see below).
 */}}
-{{- $_job_version := "v4" }}
+{{- $_job_version := "v5" }}
 
 {{- /*
 10 char hash appended to the job name taking into account $_job_config_values, $_job_version and $_cli_image_digest
@@ -274,20 +274,35 @@ spec:
               echo "================================================================================"
               echo "- CP4D Dashboard ......................... ${CPD_ADMIN_URL}"
               echo "- CP4D Admin Username .................... ${CPD_ADMIN_USERNAME}"
-              echo "- CP4D Admin Password .................... ${CPD_ADMIN_PASSWORD:0:2}<snip>"
+              echo "- CP4D Admin Password .................... <hidden>"
 
               CPD_WSL_PROJECT_NAME=wsl-mas-${INSTANCE_ID}-predict
 
               echo "- CP4D WSL Project Name .................. ${CPD_WSL_PROJECT_NAME}"
               echo 
 
-              echo "Authorize CP4D Admin and get bearer token"
+              echo "Authorize CP4D Admin and get bearer token, then list projects (retry until the projects service responds with valid JSON)"
               echo "================================================================================"
-              CPD_BEARER_TOKEN=$(curl -k -X POST --location "${CPD_ADMIN_URL}/icp4d-api/v1/authorize" --header "Cache-Control:no-cache" --header "Content-Type:application/json" --data "{\"username\":\"$CPD_ADMIN_USERNAME\",\"password\":\"$CPD_ADMIN_PASSWORD\"}" | jq -r '.token')
+              PROJECTS_READY=false
+              for i in $(seq 1 60); do
+                CPD_BEARER_TOKEN=$(curl -sk -X POST --location "${CPD_ADMIN_URL}/icp4d-api/v1/authorize" --header "Cache-Control:no-cache" --header "Content-Type:application/json" --data "{\"username\":\"$CPD_ADMIN_USERNAME\",\"password\":\"$CPD_ADMIN_PASSWORD\"}" | jq -r '.token // empty' || true)
+                if [[ -n ${CPD_BEARER_TOKEN} ]]; then
+                  curl -sk -X GET --location "${CPD_ADMIN_URL}/v2/projects" --header "Authorization:Bearer ${CPD_BEARER_TOKEN}" --header "Cache-Control:no-cache" --header "Content-Type:application/json" -o projectlist.json || true
+                  if jq -e '.resources | type == "array"' projectlist.json >/dev/null 2>&1; then
+                    PROJECTS_READY=true
+                    break
+                  fi
+                fi
+                echo "Attempt ${i}/60: CP4D projects API not ready yet, retrying in 30s"
+                sleep 30
+              done
+              if [[ ${PROJECTS_READY} != "true" ]]; then
+                echo "CP4D projects API did not become ready in time"
+                exit 1
+              fi
 
               echo "Check if a project with the name ${CPD_WSL_PROJECT_NAME} exists"
               echo "================================================================================"
-              curl -k -X GET --location "${CPD_ADMIN_URL}/v2/projects" --header "Authorization:Bearer ${CPD_BEARER_TOKEN}" --header "Cache-Control:no-cache" --header "Content-Type:application/json" -o projectlist.json
               WSL_PROJECT_ID=$(cat projectlist.json | jq -r --arg pn "$CPD_WSL_PROJECT_NAME" '.resources[] | select(.entity.name==$pn) | .metadata.guid')
               
 

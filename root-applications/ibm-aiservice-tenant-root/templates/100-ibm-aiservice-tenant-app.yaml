@@ -23,7 +23,9 @@ metadata:
     notifications.argoproj.io/subscribe.on-sync-succeeded.workspace1: {{ .Values.notifications.slack_channel_id }}
     {{- end }}
   finalizers:
-    - resources-finalizer.argocd.argoproj.io
+    # Background cascade: the AIServiceTenant CR is deleted without foreground garbage collection, so the
+    # CR-owned provision-tenant-*----apikey-secret still exists when the tenant operator finalizer runs.
+    - resources-finalizer.argocd.argoproj.io/background
 spec:
   project: "{{ .Values.argo.projects.apps }}"
   destination:
@@ -133,6 +135,8 @@ spec:
       limit: 20
     syncOptions:
       - RespectIgnoreDifferences=true
+      # Same reason as the finalizer above, for resources pruned by auto_delete (PR 2 removing the tenant directory).
+      - PrunePropagationPolicy=background
 {{- if .Values.cluster_admin_role }}
       - CreateNamespace=true
 {{- end }}

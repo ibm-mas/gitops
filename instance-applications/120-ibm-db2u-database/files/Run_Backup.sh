@@ -24,6 +24,7 @@
 #   ./DB2_Backup.sh ${DB2INSTANCE} ${DBNAME} ${NUMOFBKUPTOKEEP} ${BKPTYPE} 2>>.BackupLOG.stderr > .BackupLOG.out
 #
 # -- Revision of script to include new ICD URL
+# -- Added logic to use reorgs based on schema 
 #########################################################
 
 # -- Default Parameters
@@ -41,6 +42,7 @@ LOGFILE=${SCRIPTDIR}/.${SCRIPTNAM}.log                       # -- Script Log
 ICDLOG=${SCRIPTDIR}/.${SCRIPTNAM}_ICD.log                    # -- Log for ICD
 LOCKFILE=${SCRIPTDIR}/.${SCRIPTNAM}.lock                     # -- Lock file 
 MAINT_DIR=${INSTHOME}/maintenance/logs
+NOTIFYSLACK=""
 
 # ===========================================================================
 # Invoking DB2 Profile 
@@ -189,7 +191,26 @@ do
    fi   
    # -- Execute Online Reorgs for qualified tables and indexes after every Full Backup
    if [[ "${DOW}" == "${DAYOFFULL}" ]] ; then
-      /bin/bash ${SCRIPTDIR}/reorgTablesIndexesInplace.sh -db ${DBNAME} -s MAXIMO -tb_stats -ix_stats -tr -window 240 > ${MAINT_DIR}/reorgTablesIndexesInplace_${DATETIME}.log 2>&1
+      
+      db2 connect to ${DBNAME} > /dev/null 2>&1 
+      DBSCHEMA=$(db2 -x "select distinct tabschema from syscat.tables where tabschema not like 'SYS%' and tabschema not like 'IBM%' and tabschema not like '%INST%' and tabschema not like 'AUDIT%'" | sed 's/[[:space:]]*$//' | sort -u | egrep -w "MAXIMO|TRIDATA"   )
+      
+      if [[ "${DBSCHEMA}" == "MAXIMO" || "${DBSCHEMA}" == "TRIDATA" ]]; then 
+         /bin/bash ${SCRIPTDIR}/reorgTablesIndexesInplace.sh -db ${DBNAME} -s ${DBSCHEMA} -tb_stats -ix_stats -tr -window 240 > ${MAINT_DIR}/reorgTablesIndexesInplace_${DATETIME}.log 2>&1
+      else
+         DBSCHEMA=$(db2 -x "select distinct tabschema from syscat.tables where tabschema not like 'SYS%' and tabschema not like 'IBM%' and tabschema not like '%INST%' and tabschema not like 'AUDIT%' " | sort -u | sed 's/[[:space:]]*$//')
+         for SCHEMA in "${DBSCHEMA}"; do
+            /bin/bash ${SCRIPTDIR}/reorgTablesIndexesInplace.sh -db ${DBNAME} -s ${SCHEMA} -tb_stats -ix_stats -tr -window 60 > ${MAINT_DIR}/reorgTablesIndexesInplace_${DATETIME}.log 2>&1
+         done
+      fi
+
+      SUMMARY=$(grep "Final Reorg Summary" ${MAINT_DIR}/reorgTablesIndexesInplace_${DATETIME}.log | awk -F 'Info : ' '{print $2}' )
+      LONGDES="${HOSTNAME} :: $(date +'%F %T') :: ${SUMMARY} "
+      # -- Send Reorg Status notification to a slack channel
+      cat << ! >.curl_${DBNAME}_slack.sh
+      curl -X POST -H 'Content-type: application/json' --data '{"text":"$LONGDES"}' ${NOTIFYSLACK}
+!
+      /bin/bash .curl_${DBNAME}_slack.sh > .curl_${DBNAME}_slack.out 2>&1
    fi
 done
 

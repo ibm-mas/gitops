@@ -6,13 +6,11 @@
 #          index reorganizations (REORG INDEXES ALL FOR TABLE), and RUNSTATS
 #          based on thresholds, maintenance windows, and log utilization.
 # ==============================================================================
-#
 # -- Modifications/Updates on 01/May/26 by Prudhviraj Patrata
 # -- Increased the default tablesize from 20GB to 100GB 
 # -- Updated to use single database at a time
 # -- Improved the readability of output of logs 
 #
-
 
 # Source DB2 environment if available
 if [[ -f "${HOME}/sqllib/db2profile" ]]; then
@@ -1141,8 +1139,18 @@ if [[ $EXECUTE_TABLE_REORG -eq 1 ]]; then
             fi
         fi
     done
+    # Final reorg summary across all objects
+    final_completed=0 final_stopped=0 final_aborted=0 final_other=0
+    for entry in "${OBJECT_ARRAY[@]}"; do
+        case "$(echo "$entry" | cut -d# -f6)" in
+            COMPLETED) ((final_completed++)) ;;
+            STOPPED)   ((final_stopped++)) ;;
+            ABORTED)   ((final_aborted++)) ;;
+            *)         ((final_other++)) ;;
+        esac
+    done
+    log 3 "Final Reorg Summary -> Total Objects: ${#OBJECT_ARRAY[@]} | Completed: $final_completed | Stopped: $final_stopped | Aborted: $final_aborted | Not Finished: $final_other "
 fi
 
 log 3 "Completed ${SCRIPT_NAME} at $(date)"
 exit 0
-

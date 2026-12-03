@@ -69,8 +69,7 @@ fi
 BUCKET_ALIAS=$(db2 list storage access | grep ${CONTAINER} -B4 | grep ALIAS | awk -F '=' '{print $2}' | sort -u | egrep -m 1 "AWSCOS|IBMCOS")
 BACKUP_BASE="/mnt/backup/"
 BACKUP_LOGS=${SCRIPTDIR}/${INSTNAME}
-#BACKUP_PATH=DB2REMOTE://${BUCKET_ALIAS}/${CONTAINER}/backups-${APPENV}/${HOSTNAME}
-BACKUP_PATH=/mnt/backup/BKP/
+BACKUP_PATH=DB2REMOTE://${BUCKET_ALIAS}/${CONTAINER}/backups-${APPENV}/${HOSTNAME}
 CLEAN_LOG=${BACKUP_LOGS}/.cleanup.LOG
 BKP_LOG=${SCRIPTDIR}/.${DBNAME}_BackupLOG.log
 BKP_AUDIT_LOG=${BACKUP_LOGS}/.BackupLOG

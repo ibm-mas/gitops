@@ -2,7 +2,9 @@
 PreDelete cleanup for a CPD instance. Runs when the cp4d Application is deleted and removes, in order:
   1. the CPD service CRs, ZenExtensions, ZenService and Ibmcpd in the instance namespace
   2. the common services / OLM objects that hold finalizers (OperandRequests, CommonService, NamespaceScope, Subscriptions)
-  3. the instance namespace, then the operators namespace
+  3. the IBM Licensing operator Subscription and CSV in the cs-control namespace (OLM creates the CSV, so it is not
+     removed when the cscontrol Application is deleted and a stale one makes the next install unhealthy)
+  4. the instance namespace, then the operators namespace
 
 The ServiceAccount and RBAC are created as PreDelete hooks (same pattern as the suite chart) so that they exist
 when the hook runs, regardless of whether the cp4doperator application (which owns cpd-sa) has already been deleted.
@@ -20,6 +22,7 @@ Use the build/bin/set-cli-image-digest.sh script to update this value across all
 {{- $ops_ns := .Values.cpd_operators_namespace }}
 {{- $inst_ns := .Values.cpd_instance_namespace }}
 {{- $hook_ns := printf "mas-%s-syncres" .Values.instance_id }}
+{{- $cs_ns := .Values.cpd_cs_control_namespace | default "" }}
 {{- $admin_crb_name := printf "cpd-instance-admin-rbac-%s" .Values.instance_id }}
 {{- $rsi_webhook_name := printf "rsi-webhook-cfg-%s" .Values.cpd_instance_namespace }}
 
@@ -169,6 +172,57 @@ roleRef:
   kind: Role
   name: {{ $role_name }}
 
+{{- if $cs_ns }}
+
+---
+# cs-control namespace: only the IBM Licensing operator Subscription and its CSV
+kind: Role
+apiVersion: rbac.authorization.k8s.io/v1
+metadata:
+  name: {{ $role_name }}
+  namespace: {{ $cs_ns }}
+  annotations:
+    argocd.argoproj.io/hook: PreDelete
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+{{- if .Values.custom_labels }}
+  labels:
+{{ .Values.custom_labels | toYaml | indent 4 }}
+{{- end }}
+rules:
+  - verbs:
+      - get
+      - list
+      - watch
+      - delete
+    apiGroups:
+      - operators.coreos.com
+    resources:
+      - subscriptions
+      - clusterserviceversions
+
+---
+kind: RoleBinding
+apiVersion: rbac.authorization.k8s.io/v1
+metadata:
+  name: {{ $role_name }}
+  namespace: {{ $cs_ns }}
+  annotations:
+    argocd.argoproj.io/hook: PreDelete
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+{{- if .Values.custom_labels }}
+  labels:
+{{ .Values.custom_labels | toYaml | indent 4 }}
+{{- end }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $sa_name }}
+    namespace: {{ $hook_ns }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $role_name }}
+{{- end }}
+
 ---
 # Namespaces cannot be deleted with a Role. Limited to exactly the two namespaces of this CPD instance.
 # Also limited to the two cluster-scoped objects of this instance that nothing else removes on deprovision:
@@ -288,6 +342,8 @@ spec:
               value: {{ $rsi_webhook_name }}
             - name: ADMIN_CRB_NAME
               value: {{ $admin_crb_name }}
+            - name: CS_CONTROL_NAMESPACE
+              value: {{ $cs_ns | quote }}
           command:
             - /bin/bash
             - -c
@@ -369,6 +425,18 @@ spec:
                 delete_kind namespacescopes.operator.ibm.com $kns
                 delete_kind subscriptions.operators.coreos.com $kns
               done
+
+              # IBM Licensing operator in the cs-control namespace. OLM creates the CSV from the Subscription, so
+              # ArgoCD does not own it and it is left behind (and can end up Failed) when the cscontrol Application
+              # is deleted. Delete the Subscription first so OLM does not reinstall it, then the CSV.
+              # Only the Subscription and CSV are removed; the namespace and the IBMLicensing CR are left alone.
+              if [[ -n "${CS_CONTROL_NAMESPACE}" ]]; then
+                echo "Deleting IBM Licensing operator Subscription and CSV in ${CS_CONTROL_NAMESPACE}"
+                oc delete subscriptions.operators.coreos.com ibm-licensing-operator-app -n ${CS_CONTROL_NAMESPACE} --ignore-not-found=true --timeout=120s || echo "licensing subscription: delete did not finish in time"
+                for csv in $(oc get clusterserviceversions.operators.coreos.com -n ${CS_CONTROL_NAMESPACE} -o name 2>/dev/null | grep 'ibm-licensing-operator'); do
+                  oc delete $csv -n ${CS_CONTROL_NAMESPACE} --ignore-not-found=true --timeout=120s || echo "$csv: delete did not finish in time"
+                done
+              fi
 
               # Cluster-scoped objects of this instance. The RSI webhook is created by the Zen operator and is not
               # owned by any Application, so it is left behind if it is not removed here. Both names are fixed

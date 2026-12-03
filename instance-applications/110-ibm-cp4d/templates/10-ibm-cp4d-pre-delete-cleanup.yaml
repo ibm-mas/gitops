@@ -6,8 +6,6 @@ PreDelete cleanup for a CPD instance. Runs when the cp4d Application is deleted 
 
 The ServiceAccount and RBAC are created as PreDelete hooks (same pattern as the suite chart) so that they exist
 when the hook runs, regardless of whether the cp4doperator application (which owns cpd-sa) has already been deleted.
-The hook objects (ServiceAccount, RBAC, Job) live in the instance syncres namespace, not in a CPD namespace. The Job
-deletes both CPD namespaces, so running it inside one of them makes ArgoCD fail the hook with "namespace not found".
 The cluster-scoped IBMLicensing singleton is shared between instances and is deliberately NOT removed.
 */}}
 {{- /*
@@ -19,16 +17,13 @@ Use the build/bin/set-cli-image-digest.sh script to update this value across all
 {{- $cr_name := printf "cpd-predelete-cleanup-cr-%s" .Values.instance_id }}
 {{- $ops_ns := .Values.cpd_operators_namespace }}
 {{- $inst_ns := .Values.cpd_instance_namespace }}
-{{- $hook_ns := printf "mas-%s-syncres" .Values.instance_id }}
-{{- $admin_crb_name := printf "cpd-instance-admin-rbac-%s" .Values.instance_id }}
-{{- $rsi_webhook_name := printf "rsi-webhook-cfg-%s" .Values.cpd_instance_namespace }}
 
 ---
 apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: {{ $sa_name }}
-  namespace: {{ $hook_ns }}
+  namespace: {{ $ops_ns }}
   annotations:
     argocd.argoproj.io/hook: PreDelete
     argocd.argoproj.io/hook-delete-policy: HookSucceeded,HookFailed,BeforeHookCreation
@@ -71,7 +66,6 @@ rules:
       - cpd.ibm.com
       - operator.ibm.com
       - operators.coreos.com
-      - oidc.security.ibm.com
     resources:
       - ws
       - notebookruntimes
@@ -85,7 +79,6 @@ rules:
       - zenextensions
       - zenservices
       - ibmcpds
-      - clients
       - operandrequests
       - commonservices
       - namespacescopes
@@ -107,7 +100,7 @@ metadata:
 subjects:
   - kind: ServiceAccount
     name: {{ $sa_name }}
-    namespace: {{ $hook_ns }}
+    namespace: {{ $ops_ns }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
@@ -159,7 +152,7 @@ metadata:
 subjects:
   - kind: ServiceAccount
     name: {{ $sa_name }}
-    namespace: {{ $hook_ns }}
+    namespace: {{ $ops_ns }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
@@ -167,8 +160,6 @@ roleRef:
 
 ---
 # Namespaces cannot be deleted with a Role. Limited to exactly the two namespaces of this CPD instance.
-# Also limited to the two cluster-scoped objects of this instance that nothing else removes on deprovision:
-# the Zen RSI MutatingWebhookConfiguration (created by the Zen operator) and the admin ClusterRoleBinding.
 kind: ClusterRole
 apiVersion: rbac.authorization.k8s.io/v1
 metadata:
@@ -193,24 +184,6 @@ rules:
     resourceNames:
       - {{ $inst_ns }}
       - {{ $ops_ns }}
-  - verbs:
-      - get
-      - delete
-    apiGroups:
-      - admissionregistration.k8s.io
-    resources:
-      - mutatingwebhookconfigurations
-    resourceNames:
-      - {{ $rsi_webhook_name }}
-  - verbs:
-      - get
-      - delete
-    apiGroups:
-      - rbac.authorization.k8s.io
-    resources:
-      - clusterrolebindings
-    resourceNames:
-      - {{ $admin_crb_name }}
 
 ---
 kind: ClusterRoleBinding
@@ -227,7 +200,7 @@ metadata:
 subjects:
   - kind: ServiceAccount
     name: {{ $sa_name }}
-    namespace: {{ $hook_ns }}
+    namespace: {{ $ops_ns }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
@@ -238,7 +211,7 @@ apiVersion: batch/v1
 kind: Job
 metadata:
   name: cp4d-services-pre-delete-cleanup
-  namespace: {{ $hook_ns }}
+  namespace: {{ $ops_ns }}
   annotations:
     argocd.argoproj.io/hook: PreDelete
     argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
@@ -280,10 +253,6 @@ spec:
               value: {{ $inst_ns }}
             - name: CPD_OPERATORS_NAMESPACE
               value: {{ $ops_ns }}
-            - name: RSI_WEBHOOK_NAME
-              value: {{ $rsi_webhook_name }}
-            - name: ADMIN_CRB_NAME
-              value: {{ $admin_crb_name }}
           command:
             - /bin/bash
             - -c
@@ -298,39 +267,31 @@ spec:
               # NotebookRuntime). Some CRs, such as the perspective ZenExtensions, also have no owner and are
               # never garbage-collected. Delete everything here, while the operators still exist.
 
-              # Remove the finalizers from every instance of a kind. Used for objects whose finalizer nothing
-              # is clearing (typically the owning operator is already gone), so they are not stuck in Terminating.
-              strip_finalizers() {
-                kind=$1
-                kns=$2
-                for name in $(oc get $kind -n $kns -o name 2>/dev/null); do
-                  echo "$name still present in $kns, removing finalizers"
-                  oc patch $name -n $kns --type=merge -p '{"metadata":{"finalizers":null}}' || echo "$name: finalizer removal failed"
-                done
-              }
-
               # Delete every instance of a kind in a namespace and wait for it. Anything still present after
-              # the timeout gets its finalizers removed.
+              # the timeout has a finalizer that nothing is clearing (typically the owning operator is already
+              # gone), so remove the finalizers to stop it being stuck in Terminating.
               delete_kind() {
                 kind=$1
                 kns=$2
                 oc delete $kind --all -n $kns --ignore-not-found=true --timeout=120s || echo "$kind in $kns: delete did not finish in time"
-                strip_finalizers $kind $kns
+                for name in $(oc get $kind -n $kns -o name 2>/dev/null); do
+                  echo "$name still present in $kns after delete, removing finalizers"
+                  oc patch $name -n $kns --type=merge -p '{"metadata":{"finalizers":null}}' || echo "$name: finalizer removal failed"
+                done
               }
 
-              # Leaf CRs first, then ws and the core CRs they depend on.
-              service_kinds="notebookruntimes.ws.cpd.ibm.com
-              caservices.ca.cpd.ibm.com
-              spss.spssmodeler.cpd.ibm.com
-              wmlbases.wml.cpd.ibm.com
-              analyticsengines.ae.cpd.ibm.com
-              ws.ws.cpd.ibm.com
-              datarefinery.datarefinery.cpd.ibm.com
-              ccs.ccs.cpd.ibm.com
-              canvasbase.canvasbase.cpd.ibm.com"
-
               echo "Deleting service CRs in $inst_ns"
-              for kind in $service_kinds; do
+              # Leaf CRs first, then ws and the core CRs they depend on.
+              for kind in \
+                  notebookruntimes.ws.cpd.ibm.com \
+                  caservices.ca.cpd.ibm.com \
+                  spss.spssmodeler.cpd.ibm.com \
+                  wmlbases.wml.cpd.ibm.com \
+                  analyticsengines.ae.cpd.ibm.com \
+                  ws.ws.cpd.ibm.com \
+                  datarefinery.datarefinery.cpd.ibm.com \
+                  ccs.ccs.cpd.ibm.com \
+                  canvasbase.canvasbase.cpd.ibm.com; do
                 delete_kind $kind $inst_ns
               done
 
@@ -342,10 +303,6 @@ spec:
               echo "Deleting ZenService and Ibmcpd in $inst_ns"
               delete_kind zenservices.zen.cpd.ibm.com $inst_ns
               delete_kind ibmcpds.cpd.ibm.com $inst_ns
-
-              # The Zen client registration has a finalizer that only the IAM operator clears.
-              echo "Deleting OIDC clients in $inst_ns"
-              delete_kind clients.oidc.security.ibm.com $inst_ns
 
               # The Zen / CPD operators recreate the perspective ZenExtensions while they are running, so
               # sweep again now that ZenService and Ibmcpd are gone and nothing reconciles them any more.
@@ -363,13 +320,6 @@ spec:
                 delete_kind subscriptions.operators.coreos.com $kns
               done
 
-              # Cluster-scoped objects of this instance. The RSI webhook is created by the Zen operator and is not
-              # owned by any Application, so it is left behind if it is not removed here. Both names are fixed
-              # by this chart and the Role above only allows these two names.
-              echo "Deleting cluster-scoped objects of this instance"
-              oc delete mutatingwebhookconfiguration ${RSI_WEBHOOK_NAME} --ignore-not-found=true || echo "webhook ${RSI_WEBHOOK_NAME}: delete failed"
-              oc delete clusterrolebinding ${ADMIN_CRB_NAME} --ignore-not-found=true || echo "clusterrolebinding ${ADMIN_CRB_NAME}: delete failed"
-
               # Never delete a system namespace, even if the values are misconfigured.
               delete_namespace() {
                 n=$1
@@ -384,17 +334,9 @@ spec:
                 oc delete namespace $n --ignore-not-found=true --wait=$wait --timeout=300s || echo "namespace $n: delete did not finish in time"
               }
 
-              # A service operator can re-add a finalizer, or recreate a CR, after its kind was handled above
-              # (seen with NotebookRuntime and WmlBase stuck in Terminating). Sweep the service CRs once more,
-              # now that the platform CRs are gone, so nothing blocks the namespace deletion.
-              echo "Final finalizer sweep of service CRs in $inst_ns"
-              for kind in $service_kinds; do
-                oc delete $kind --all -n $inst_ns --ignore-not-found=true --wait=false || true
-                strip_finalizers $kind $inst_ns
-              done
-
               remaining=$(oc get zenextensions.zen.cpd.ibm.com -n $inst_ns --no-headers 2>/dev/null | wc -l)
               echo "Remaining ZenExtensions: $remaining"
 
               delete_namespace $inst_ns true
-              delete_namespace $ops_ns true
+              # This Job runs in the operators namespace, so it is deleted last and without waiting.
+              delete_namespace $ops_ns false

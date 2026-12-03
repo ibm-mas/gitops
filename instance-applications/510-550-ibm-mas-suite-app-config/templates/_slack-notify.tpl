@@ -30,7 +30,8 @@ slack_notify() {
     fi
   fi
 
-  TEST_PASSED="$TEST_PASSED" python3 - /tmp/junitxml_test_output.xml <<'PYEOF'
+  # The Jobs run inside a python venv that has no mas-devops, so use the CLI image's own python, which has it.
+  TEST_PASSED="$TEST_PASSED" /opt/app-root/bin/python3 - /tmp/junitxml_test_output.xml <<'PYEOF'
 import os
 import sys
 import xml.etree.ElementTree as ET

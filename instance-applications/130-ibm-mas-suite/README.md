@@ -15,16 +15,16 @@ This chart installs the `ibm-mas` operator via an OLM Subscription and creates a
 |--------------|---------------|-----------|-----------|--------------|
 | `ClusterIssuer` | IBM CIS cluster issuers | N/A (cluster-scoped) | When CIS integration is enabled | `application_admin_role` |
 | `OperatorGroup` | IBM MAS operator group | MAS core namespace | Always | `application_admin_role` |
-| `Secret` | Suite certificate and entitlement secrets | MAS core namespace | Always | `application_admin_role` |
+| `Secret` | Suite certificate and entitlement secrets, and the deployment notification webhook secrets (`<phase>-deploy-notify-secret`) | MAS core namespace | Always (webhook secrets only when `deployment_notifications.enabled` is `true` and `slack_webhook_url` is set) | `application_admin_role` |
 | `Subscription` | IBM MAS operator subscription | MAS core namespace | Always | `application_admin_role` |
 | `Suite` | MAS Suite CR | MAS core namespace | Always | `application_admin_role` |
-| `NetworkPolicy` | Post-sync and post-delete job network policies | MAS core namespace | When associated jobs are enabled | `application_admin_role` |
-| `ServiceAccount` | Post-sync and post-delete job service accounts | MAS core namespace | When associated jobs are enabled | `application_admin_role` |
+| `NetworkPolicy` | Post-sync, post-delete and deployment notification (`<phase>-deploy-notify-np`) job network policies | MAS core namespace | When associated jobs are enabled, or `deployment_notifications.enabled` is `true` | `application_admin_role` |
+| `ServiceAccount` | Post-sync, post-delete and deployment notification (`<phase>-deploy-notify-sa`) job service accounts | MAS core namespace | When associated jobs are enabled, or `deployment_notifications.enabled` is `true` | `application_admin_role` |
 | `Role` | Post-sync and post-delete job roles | MAS core namespace | When associated jobs are enabled | `application_admin_role` |
 | `RoleBinding` | Post-sync and post-delete job role bindings | MAS core namespace | When associated jobs are enabled | `application_admin_role` |
-| `ClusterRole` | Pre-delete hook job cluster role | N/A (cluster-scoped) | When pre-delete hooks are enabled | `application_admin_role` |
-| `ClusterRoleBinding` | Pre-delete hook job cluster role binding | N/A (cluster-scoped) | When pre-delete hooks are enabled | `application_admin_role` |
-| `Job` | Post-sync suite configuration jobs | MAS core namespace | When associated jobs are enabled | `application_admin_role` |
+| `ClusterRole` | Pre-delete and deployment notification (`<phase>-deploy-notify-cr-<instance>`) hook job cluster roles | N/A (cluster-scoped) | When pre-delete hooks are enabled, or `deployment_notifications.enabled` is `true` | `application_admin_role` |
+| `ClusterRoleBinding` | Pre-delete and deployment notification (`<phase>-deploy-notify-crb-<instance>`) hook job cluster role bindings | N/A (cluster-scoped) | When pre-delete hooks are enabled, or `deployment_notifications.enabled` is `true` | `application_admin_role` |
+| `Job` | Post-sync suite configuration jobs and the deployment notification hook jobs (`<phase>-deploy-notify-job`, see [Deployment status Slack notifications](#deployment-status-slack-notifications)) | MAS core namespace | When associated jobs are enabled, or `deployment_notifications.enabled` is `true` | `application_admin_role` |
 | `ConfigMap` | Suite helper and runtime configuration config maps | MAS core namespace | When associated jobs or certificate management features are enabled | `application_admin_role` |
 
 ## Configuration
@@ -106,6 +106,53 @@ ibm_mas_suite:
 ```
 
 **Note**: Values marked with "(secret reference)" should use the format `<path:secrets/path:key>` to reference secrets stored in the Secrets Vault.
+
+## Deployment status Slack notifications
+
+When `deployment_notifications.enabled` is `true` (set in the instance's `ibm-mas-instance-base.yaml`, passed through by the instance root), the chart renders three sets of hooks in the MAS core namespace for every sync of the suite Application:
+
+| Hook | Job | Message state | Colour |
+|------|-----|---------------|--------|
+| PreSync | `presync-deploy-notify-job` | `Deployment Started` | green |
+| PostSync | `postsync-deploy-notify-job` | `Deployment Completed` | green |
+| SyncFail | `syncfail-deploy-notify-job` | `Deployment Failed` (the failure reason is written to the Job log) | red |
+
+Each Job posts the standard deployment update message of `SlackUtil.postDeploymentUpdate` (python-devops, `mas-devops-notify-slack --action deployment-update`). The Jobs require a CLI image that contains `mas-devops-notify-slack --action deployment-update` (python-devops PR #559, MASCORE-21754). On older CLI images they log a warning and skip the notification. The Jobs never fail the sync.
+
+**Deployed by** is the ArgoCD user that started the sync (`operation.initiatedBy.username` of the `instance.<cluster>.<instance>` Application in the ArgoCD namespace). If the optional ConfigMap `deployment-notifications-users` in the ArgoCD namespace has a `users.json` key mapping that user to a Slack ID, the person is @-mentioned, otherwise the plain username is shown. For automated syncs (no user) the optional `sre_slack_handle` value is used, and if it is empty the message shows "Automated sync (ArgoCD)".
+
+The Slack incoming-webhook URL is never a plain value in git. Either set `slack_webhook_url` (an AVP reference, passed from `notifications.slack_webhook_url` of the instance root) so the chart creates the hook Secrets, or create a Secret in the MAS core namespace yourself:
+
+```bash
+oc create secret generic deployment-notifications-slack -n mas-<instance>-core --from-literal=webhook-url='<slack webhook url>'
+```
+
+```yaml
+deployment_notifications:
+  enabled: boolean
+  sre_slack_handle: string (optional)
+  users_configmap_name: string (optional)
+  console_url: string (optional)
+  argocd_url: string (optional)
+  webhook_secret_name: string (optional)
+  webhook_secret_key: string (optional)
+  timeout_seconds: number (optional)
+  run_as_user: number (optional)
+slack_webhook_url: string (secret reference, optional)
+```
+
+| Value Path | Description | Default |
+|------------|-------------|---------|
+| `deployment_notifications.enabled` | Enable the notification hooks | `false` |
+| `deployment_notifications.sre_slack_handle` | Optional Slack ID to @-mention as "Deployed by" for syncs that have no ArgoCD user (automated syncs) | `""` |
+| `deployment_notifications.users_configmap_name` | ConfigMap in the ArgoCD namespace mapping ArgoCD usernames to Slack IDs (key `users.json`) | `deployment-notifications-users` |
+| `deployment_notifications.console_url` | Console URL shown in the message | `https://admin.<mas_domain>` |
+| `deployment_notifications.argocd_url` | ArgoCD URL shown in the message | `https://<route openshift-gitops-server host>` |
+| `deployment_notifications.webhook_secret_name` | Existing Secret in the MAS core namespace holding the webhook URL (ignored when `slack_webhook_url` is set) | `deployment-notifications-slack` |
+| `deployment_notifications.webhook_secret_key` | Key within that Secret (ignored when `slack_webhook_url` is set) | `webhook-url` |
+| `deployment_notifications.timeout_seconds` | Job `activeDeadlineSeconds` (includes the CLI image pull time) | `600` |
+| `deployment_notifications.run_as_user` | Numeric UID for the Job. Leave unset on OpenShift (the SCC assigns one); required on plain Kubernetes because the CLI image's default user is the non-numeric `root` | unset |
+| `slack_webhook_url` | AVP reference to the Slack webhook URL; when set, the hook Secrets are created from it | unset |
 
 ## Base Instance Values
 

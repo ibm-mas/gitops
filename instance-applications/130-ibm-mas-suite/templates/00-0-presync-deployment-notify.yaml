@@ -1,38 +1,41 @@
 {{- /*
 MASCORE-21755: post deployment status messages to Slack from ArgoCD hooks.
 
-For every sync of the instance root Application (instance.<cluster>.<instance>) one message is posted per phase:
-  PreSync  -> "Deployment Started"    (before any child Application is synced)
+For every sync of the suite Application (suite.<cluster>.<instance>) one message is posted per phase:
+  PreSync  -> "Deployment Started"    (before the Suite resources are synced)
   PostSync -> "Deployment Completed"  (after the sync succeeded and all resources are healthy)
   SyncFail -> "Deployment Failed"     (when the sync failed)
-Each phase has its own NetworkPolicy, ServiceAccount, Role, RoleBinding and Job, named <phase>-deploy-notify-*.
+Each phase has its own NetworkPolicy, ServiceAccount, ClusterRole, ClusterRoleBinding, Secret and Job, named <phase>-deploy-notify-*.
 The Jobs NEVER fail the sync: every error path exits 0.
 
 Enabled with (in the instance's ibm-mas-instance-base.yaml):
   deployment_notifications:
     enabled: true
 
-The Slack incoming-webhook URL is read from a Secret in the ArgoCD namespace
-(default name "deployment-notifications-slack", key "webhook-url"). It is never rendered into values.
+The Slack incoming-webhook URL is never a plain value. It is either:
+  - slack_webhook_url (an AVP reference, from the notifications.slack_webhook_url value of the instance root), in which case a
+    hook Secret is created in the MAS core namespace for each phase, or
+  - an existing Secret in the MAS core namespace (default name "deployment-notifications-slack", key "webhook-url",
+    see deployment_notifications.webhook_secret_name / webhook_secret_key).
 
-"Deployed by" is the ArgoCD user that started the sync (Application operation.initiatedBy). An optional
+"Deployed by" is the ArgoCD user that started the sync of the instance root Application (operation.initiatedBy). An optional
 ConfigMap in the ArgoCD namespace (default name "deployment-notifications-users", key "users.json", e.g.
 {"jane@example.com": "U0123ABCD"}) maps that user to a Slack ID so the person is @-mentioned.
 */}}
 {{- $dn := .Values.deployment_notifications | default dict }}
-{{- if $dn.enabled }}
+{{- if and $dn.enabled .Values.application_admin_role }}
 
 {{- /*
 Use the build/bin/set-cli-image-digest.sh script to update this value across all charts.
 */}}
 {{- $_cli_image_digest := "sha256:557ed289820a6919915b336ec034dc1d0c9613aa7f8b83667ee3a89ba22c8364" }}
 
-{{- $ns := .Values.argo.namespace }}
-{{- $app_name := printf "instance.%s.%s" .Values.cluster.id .Values.instance.id }}
-{{- $suite := .Values.ibm_mas_suite | default dict }}
-{{- $ann := $suite.mas_annotations | default dict }}
-{{- $domain := $suite.mas_domain | default $suite.domain | default "" }}
-{{- $tenant := index $ann "mas.ibm.com/saasTenantId" | default .Values.instance.id }}
+{{- $ns := printf "mas-%s-core" .Values.instance_id }}
+{{- $argo_ns := .Values.argo_namespace | default "openshift-gitops" }}
+{{- $app_name := printf "instance.%s.%s" .Values.cluster_id .Values.instance_id }}
+{{- $ann := .Values.mas_annotations | default dict }}
+{{- $domain := .Values.mas_domain | default .Values.domain | default "" }}
+{{- $tenant := index $ann "mas.ibm.com/saasTenantId" | default .Values.instance_id }}
 {{- $console := $dn.console_url | default "" }}
 {{- if and (not $console) $domain }}
 {{- $console = printf "https://admin.%s" $domain }}
@@ -45,10 +48,16 @@ Use the build/bin/set-cli-image-digest.sh script to update this value across all
 
 {{- range $phase := $phases }}
 {{- $sa_name := printf "%s-deploy-notify-sa" $phase.prefix }}
-{{- $role_name := printf "%s-deploy-notify-r" $phase.prefix }}
-{{- $rb_name := printf "%s-deploy-notify-rb" $phase.prefix }}
+{{- $cr_name := printf "%s-deploy-notify-cr-%s" $phase.prefix $.Values.instance_id }}
+{{- $crb_name := printf "%s-deploy-notify-crb-%s" $phase.prefix $.Values.instance_id }}
 {{- $np_name := printf "%s-deploy-notify-np" $phase.prefix }}
 {{- $job_name := printf "%s-deploy-notify-job" $phase.prefix }}
+{{- $secret_name := $dn.webhook_secret_name | default "deployment-notifications-slack" }}
+{{- $secret_key := $dn.webhook_secret_key | default "webhook-url" }}
+{{- if $.Values.slack_webhook_url }}
+{{- $secret_name = printf "%s-deploy-notify-secret" $phase.prefix }}
+{{- $secret_key = "webhook-url" }}
+{{- end }}
 
 ---
 # Allow the Job pod to reach the K8S API and Slack
@@ -89,13 +98,35 @@ metadata:
 {{ $.Values.custom_labels | toYaml | indent 4 }}
 {{- end }}
 
+{{- if $.Values.slack_webhook_url }}
+
 ---
-# Read-only access to this instance's root Application, the user mapping ConfigMap and the ArgoCD route
-kind: Role
+# Slack webhook URL for this phase (from an AVP reference, never a plain value in git)
+kind: Secret
+apiVersion: v1
+type: Opaque
+metadata:
+  name: {{ $secret_name }}
+  namespace: {{ $ns }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-100"
+    argocd.argoproj.io/hook: {{ $phase.hook }}
+    argocd.argoproj.io/hook-delete-policy: HookSucceeded,BeforeHookCreation
+{{- if $.Values.custom_labels }}
+  labels:
+{{ $.Values.custom_labels | toYaml | indent 4 }}
+{{- end }}
+stringData:
+  {{ $secret_key }}: {{ $.Values.slack_webhook_url | quote }}
+{{- end }}
+
+---
+# Read-only access to this instance's root Application, the user mapping ConfigMap and the ArgoCD route.
+# These live in the ArgoCD namespace, so a ClusterRole limited by resourceNames is used (as in 08-predelete-wait-for-configs).
+kind: ClusterRole
 apiVersion: rbac.authorization.k8s.io/v1
 metadata:
-  name: {{ $role_name }}
-  namespace: {{ $ns }}
+  name: {{ $cr_name }}
   annotations:
     argocd.argoproj.io/sync-wave: "-100"
     argocd.argoproj.io/hook: {{ $phase.hook }}
@@ -119,11 +150,10 @@ rules:
     verbs: ["get"]
 
 ---
-kind: RoleBinding
+kind: ClusterRoleBinding
 apiVersion: rbac.authorization.k8s.io/v1
 metadata:
-  name: {{ $rb_name }}
-  namespace: {{ $ns }}
+  name: {{ $crb_name }}
   annotations:
     argocd.argoproj.io/sync-wave: "-99"
     argocd.argoproj.io/hook: {{ $phase.hook }}
@@ -138,8 +168,8 @@ subjects:
     namespace: {{ $ns }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
-  kind: Role
-  name: {{ $role_name }}
+  kind: ClusterRole
+  name: {{ $cr_name }}
 
 ---
 apiVersion: batch/v1
@@ -194,23 +224,23 @@ spec:
             - name: SLACK_WEBHOOK_URL
               valueFrom:
                 secretKeyRef:
-                  name: {{ $dn.webhook_secret_name | default "deployment-notifications-slack" }}
-                  key: {{ $dn.webhook_secret_key | default "webhook-url" }}
+                  name: {{ $secret_name }}
+                  key: {{ $secret_key }}
                   optional: true
             - name: HOME
               value: /tmp
             - name: ARGO_NAMESPACE
-              value: {{ $ns | quote }}
+              value: {{ $argo_ns | quote }}
             - name: APP_NAME
               value: {{ $app_name | quote }}
             - name: TENANT_NAME
               value: {{ $tenant | quote }}
             - name: INSTANCE_ID
-              value: {{ $.Values.instance.id | quote }}
+              value: {{ $.Values.instance_id | quote }}
             - name: MAS_DOMAIN
               value: {{ $domain | quote }}
             - name: MAS_CHANNEL
-              value: {{ $suite.mas_channel | default "" | quote }}
+              value: {{ $.Values.mas_channel | default "" | quote }}
             - name: CONSOLE_URL
               value: {{ $console | quote }}
             - name: ARGOCD_URL
@@ -290,4 +320,3 @@ spec:
           emptyDir: {}
 {{- end }}
 {{- end }}
-

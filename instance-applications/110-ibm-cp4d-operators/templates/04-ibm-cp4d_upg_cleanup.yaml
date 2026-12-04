@@ -188,6 +188,17 @@ spec:
                   fi
                 fi
 
+                # Remove a stale zen-ca-cert-secret left in the operators namespace by the 5.3.x install.
+                # ODLM copies cs-ca-certificate-secret to zen-ca-cert-secret for the Zen operator's zen-ca-operand-request
+                # (OperandBindInfo ibm-zen-bindinfo). The old copy is owned by the previous install's request, and a new
+                # request then gets no copy in the instance namespace, so ZenService stays at 3% with
+                # "CA CERT FAILURE. zen-ca-cert-secret not created yet" (and the CA addon waits for Zen: a deadlock).
+                # Only delete the copy that ODLM manages; a secret that is not an ODLM copy is left alone.
+                if [[ "$(oc get secret zen-ca-cert-secret -n ${CPD_OPERATORS_NAMESPACE} --ignore-not-found -o jsonpath='{.metadata.labels.operator\.ibm\.com/managedBy-opbi}')" == "copy" ]]; then
+                  echo "Deleting stale ODLM-managed copy zen-ca-cert-secret in ${CPD_OPERATORS_NAMESPACE}..."
+                  oc delete secret zen-ca-cert-secret -n ${CPD_OPERATORS_NAMESPACE} --ignore-not-found
+                fi
+
                 echo "Legacy OLM cleanup for CPD 5.4.0 complete. Proceeding with Helm deployment."
                 exit 0
               fi

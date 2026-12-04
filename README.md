@@ -96,3 +96,4 @@ Comprehensive documentation is available at:
 
 See [`CONTRIBUTING.md`](CONTRIBUTING.md) for details on documentaion building and precommit hooks.
 See [`AGENTS.md`](AGENTS.md) for build commands, linting, and development guidelines.
+

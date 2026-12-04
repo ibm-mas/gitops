@@ -13,7 +13,7 @@ The chart is rendered for every CPD 5.4.0 installation, because Helm cannot see 
 
 The Job runs at sync-wave 120, next to the CPD services. It cannot run after them because the services only become Healthy once their EDB clusters are healthy. It:
 
-1. Exits successfully if `cpd-540-upgrade-marker` does not exist (not an upgrade).
+1. Exits successfully if `cpd-540-upgrade-marker` does not exist (not an upgrade) and no EDB `Cluster` reports an unknown authority. A cluster that already reports it is healed even without the marker, because this Job runs once per sync and may run before `cpd-upg-cleanup` has written the marker.
 2. Waits for the `zen-ca-cert-secret` CA to be published in the CPD instance namespace.
 3. Looks for EDB `Cluster` resources that report an unknown authority.
 4. For each of them, deletes the cert-manager issued TLS secrets of the same CPD add-on (`icpdsupport/addOnId` label, issuer `zen-tls-issuer`) whose certificate no longer verifies against the current CA. cert-manager reissues them from their `Certificate` resources.

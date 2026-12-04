@@ -24,7 +24,7 @@ Increment this value whenever you make a change to an immutable field of the Job
 E.g. passing in a new environment variable.
 Included in $_job_hash (see below).
 */}}
-{{- $_job_version := "v2" }}
+{{- $_job_version := "v3" }}
 
 {{- /*
 10 char hash appended to the job name taking into account $_job_config_values, $_job_version and $_cli_image_digest
@@ -184,17 +184,29 @@ spec:
               echo "CA so that cert-manager reissues them, then makes the EDB operator reconcile the cluster."
               echo
 
-              # Only needed when upgrading from 5.3.x: cpd-upg-cleanup (wave 086, cpd-operators) records the upgrade
-              # in this ConfigMap. A fresh 5.4.0 install gets all certificates from the same CA, so nothing to heal.
-              if ! oc get configmap cpd-540-upgrade-marker -n ${CPD_INSTANCE_NAMESPACE} >/dev/null 2>&1; then
-                echo "No 5.3.x to 5.4.0 upgrade recorded (ConfigMap cpd-540-upgrade-marker not found), nothing to do"
-                exit 0
-              fi
-              echo "5.3.x to 5.4.0 upgrade recorded, checking the EDB clusters"
-              echo
-
               CA_FILE=/tmp/zen-ca.crt
               CLUSTER_KIND=cluster.postgresql.k8s.enterprisedb.io
+
+              # Names and add-on ids of the EDB clusters that report an unknown authority
+              failing_clusters() {
+                oc get ${CLUSTER_KIND} -n ${CPD_INSTANCE_NAMESPACE} -o json \
+                  | jq -r '.items[] | select((.status.phaseReason // "") | test("unknown authority")) | select(.metadata.labels["icpdsupport/addOnId"] != null) | .metadata.name + " " + .metadata.labels["icpdsupport/addOnId"]'
+              }
+
+              # Only needed when upgrading from 5.3.x: cpd-upg-cleanup (wave 086, cpd-operators) records the upgrade
+              # in this ConfigMap. A fresh 5.4.0 install gets all certificates from the same CA, so nothing to heal.
+              # A cluster that already reports an unknown authority is healed even when the marker is missing
+              # (e.g. cpd-upg-cleanup has not rerun yet), otherwise this one-shot Job would skip it for good.
+              if oc get configmap cpd-540-upgrade-marker -n ${CPD_INSTANCE_NAMESPACE} >/dev/null 2>&1; then
+                echo "5.3.x to 5.4.0 upgrade recorded, checking the EDB clusters"
+              elif [[ -n "$(failing_clusters)" ]]; then
+                echo "No upgrade recorded (ConfigMap cpd-540-upgrade-marker not found), but EDB cluster(s) report an unknown authority:"
+                failing_clusters
+              else
+                echo "No 5.3.x to 5.4.0 upgrade recorded (ConfigMap cpd-540-upgrade-marker not found) and no EDB cluster reports an unknown authority, nothing to do"
+                exit 0
+              fi
+              echo
 
               # Wait for the CA secret that the EDB clusters are configured with (published by Zen)
               for i in $(seq 1 60); do
@@ -219,12 +231,6 @@ spec:
               addon_secrets() {
                 oc get secret -n ${CPD_INSTANCE_NAMESPACE} -l "icpdsupport/addOnId=$1" -o json \
                   | jq -r '.items[] | select(.metadata.annotations["cert-manager.io/certificate-name"] != null) | select(.metadata.annotations["cert-manager.io/issuer-name"] == "zen-tls-issuer") | .metadata.name'
-              }
-
-              # Names and add-on ids of the EDB clusters that report an unknown authority
-              failing_clusters() {
-                oc get ${CLUSTER_KIND} -n ${CPD_INSTANCE_NAMESPACE} -o json \
-                  | jq -r '.items[] | select((.status.phaseReason // "") | test("unknown authority")) | select(.metadata.labels["icpdsupport/addOnId"] != null) | .metadata.name + " " + .metadata.labels["icpdsupport/addOnId"]'
               }
 
               # Clusters appear only when the CPD services (Spark, CCS, ...) are installed, which happens at the same

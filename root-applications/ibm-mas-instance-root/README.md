@@ -230,7 +230,10 @@ The following table lists all ArgoCD applications defined in the templates folde
 | [`115-ibm-cpd-platform-app.yaml`](templates/115-ibm-cpd-platform-app.yaml) | cpd-platform | ✓ | | | 115 |
 | [`115-ibm-zen-app.yaml`](templates/115-ibm-zen-app.yaml) | zen | ✓ | | | 115 |
 | [`116-ibm-cp4d-post-verify-app.yaml`](templates/116-ibm-cp4d-post-verify-app.yaml) | cp4d-post-verify | ✓ | | | 116 |
-| [`120-db2-databases-app.yaml`](templates/120-db2-databases-app.yaml) | db2-db | | ✓ | | Per app block, see Deployment Sequence (PDB first, SDB after the workspace config) |
+
+| [`120-ibm-cpd-edb-cert-heal-app.yaml`](templates/120-ibm-cpd-edb-cert-heal-app.yaml) | cpd-edb-cert-heal | ✓ | | | 120 |
+| [`120-db2-databases-app.yaml`](templates/120-db2-databases-app.yaml) | db2-db | | ✓ | | 120 |
+
 | [`120-dbs-rds-databases-app.yaml`](templates/120-dbs-rds-databases-app.yaml) | dbs-rds-db | | | ✓ | 120 |
 | [`120-ibm-cognos-analytics-app.yaml`](templates/120-ibm-cognos-analytics-app.yaml) | cognos | ✓ | | | 120 |
 | [`120-ibm-spark-app.yaml`](templates/120-ibm-spark-app.yaml) | spark | ✓ | | | 120 |

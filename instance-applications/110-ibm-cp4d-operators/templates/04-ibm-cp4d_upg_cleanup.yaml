@@ -24,7 +24,7 @@ Increment this value whenever you make a change to an immutable field of the Job
 E.g. passing in a new environment variable.
 Included in $_job_hash (see below).
 */}}
-{{- $_job_version := "v13" }}
+{{- $_job_version := "v14" }}
 
 {{- /*
 10 char hash appended to the job name taking into account $_job_config_values, $_job_version and $_cli_image_digest
@@ -126,9 +126,18 @@ spec:
                 echo "CPD 5.4.0+ Upgrade detected: Cleaning up legacy OLM Subscriptions and CSVs..."
                 echo "================================================================================"
 
+                # An upgrade from 5.3.x is detected by legacy OLM Subscriptions, or by a ZenService that already exists in the
+                # instance namespace (a fresh install has none at this point, and the Subscriptions may already be gone when
+                # this Job runs again). Remember it, so that upgrade-only follow-up jobs (e.g. cpd-edb-cert-heal) can tell
+                # an upgrade from a fresh install.
+                UPGRADE_DETECTED="false"
+                if [[ -n "${CPD_INSTANCE_NAMESPACE}" && -n "$(oc get zenservice lite-cr -n ${CPD_INSTANCE_NAMESPACE} --ignore-not-found -o name 2>/dev/null)" ]]; then
+                  UPGRADE_DETECTED="true"
+                fi
                 for SUB in cpd-platform-operator ibm-common-service-operator ibm-namespace-scope-operator ibm-zen-operator operand-deployment-lifecycle-manager-app ibm-iam-operator ibm-im-operator ibm-postgresql-operator cloud-native-postgresql; do
                   echo "Checking Subscription ${SUB}..."
                   if oc get Subscription ${SUB} -n ${CPD_OPERATORS_NAMESPACE} &>/dev/null; then
+                    UPGRADE_DETECTED="true"
                     echo "Deleting legacy OLM Subscription ${SUB}..."
                     oc delete Subscription ${SUB} -n ${CPD_OPERATORS_NAMESPACE} --ignore-not-found
                   fi
@@ -197,6 +206,11 @@ spec:
                 if [[ "$(oc get secret zen-ca-cert-secret -n ${CPD_OPERATORS_NAMESPACE} --ignore-not-found -o jsonpath='{.metadata.labels.operator\.ibm\.com/managedBy-opbi}')" == "copy" ]]; then
                   echo "Deleting stale ODLM-managed copy zen-ca-cert-secret in ${CPD_OPERATORS_NAMESPACE}..."
                   oc delete secret zen-ca-cert-secret -n ${CPD_OPERATORS_NAMESPACE} --ignore-not-found
+                fi
+
+                if [[ "${UPGRADE_DETECTED}" == "true" && -n "${CPD_INSTANCE_NAMESPACE}" ]]; then
+                  echo "Recording the 5.3.x to 5.4.0 upgrade in ConfigMap cpd-540-upgrade-marker in ${CPD_INSTANCE_NAMESPACE}..."
+                  oc create configmap cpd-540-upgrade-marker -n ${CPD_INSTANCE_NAMESPACE} --from-literal=detectedAt="$(date -u +%Y-%m-%dT%H:%M:%SZ)" --dry-run=client -o yaml | oc apply -f -
                 fi
 
                 echo "Legacy OLM cleanup for CPD 5.4.0 complete. Proceeding with Helm deployment."

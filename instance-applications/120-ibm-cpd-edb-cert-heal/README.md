@@ -22,6 +22,19 @@ The Job runs at sync-wave 120, next to the CPD services. It cannot run after the
 
 Secrets whose certificate still verifies against the current CA are never deleted, and the Job does nothing on a healthy cluster.
 
+### Stuck PersistentVolumeClaims
+
+A second Job, `cpd-stuck-pvc-heal`, handles a PersistentVolumeClaim that is stuck in `Terminating`, for example `cc-home-pvc` after the `CCS` custom resource was deleted and reinstalled. A claim that is being deleted is only removed once no pod references it (`kubernetes.io/pvc-protection`). Finished pods of Jobs owned by other operators (such as `NotebookRuntime` or `WmlBase`) keep referencing the claim, and the pod of the new CCS install stays `Pending` because it cannot be scheduled on a claim that is being deleted. The operator then waits forever for that pod.
+
+The Job:
+
+1. Finds PVCs in the CPD instance namespace that have been terminating for more than 5 minutes.
+2. Deletes the pods that reference such a claim and can no longer use it: pods in `Succeeded` or `Failed` phase, and `Pending` pods that were never scheduled. The owning Job or operator recreates a pending pod against the new claim.
+3. Never deletes a `Running` pod. It logs it and leaves it alone.
+4. Finishes once no claim has been stuck for 10 consecutive checks (5 minutes). It fails after 60 minutes if a claim is still stuck.
+
+It does nothing when no PVC is stuck.
+
 ## Examples
 
 ### Minimal configuration
@@ -40,6 +53,7 @@ ibm_cp4d:
 | `Role` | `cpd-edb-cert-heal-role` | CP4D instance namespace | CPD 5.4.0 and above | `cluster_admin_role` |
 | `RoleBinding` | `cpd-edb-cert-heal-rb` | CP4D instance namespace | CPD 5.4.0 and above | `cluster_admin_role` |
 | `Job` | `cpd-edb-cert-heal-*` | CP4D operators namespace | CPD 5.4.0 and above | `cluster_admin_role` |
+| `Job` | `cpd-stuck-pvc-heal-*` | CP4D operators namespace | CPD 5.4.0 and above | `cluster_admin_role` |
 
 ## Configuration
 
@@ -60,7 +74,8 @@ custom_labels:
 
 - Rendered only for CPD 5.4.0 and above (the root application is gated on the CPD version), but acts only on an upgrade from 5.3.x (marker ConfigMap `cpd-540-upgrade-marker`).
 - Only deletes secrets that carry a cert-manager certificate annotation, were issued by `zen-tls-issuer`, belong to the add-on of an affected cluster and fail verification against the current CA.
-- Uses a namespaced Role in the CPD instance namespace limited to secrets, EDB `Cluster` resources and reading the marker ConfigMap.
+- Uses a namespaced Role in the CPD instance namespace limited to secrets, EDB `Cluster` resources, reading the marker ConfigMap, reading PVCs and deleting pods.
+- `cpd-stuck-pvc-heal` only deletes finished or never-scheduled pods that reference a PVC stuck in `Terminating`; it never deletes a running pod.
 - Uses a hashed Job name so ArgoCD can recreate the Job when immutable Job inputs change.
 
 ## Base Instance Values

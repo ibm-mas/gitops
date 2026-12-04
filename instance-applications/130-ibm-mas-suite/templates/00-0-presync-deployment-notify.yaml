@@ -18,9 +18,10 @@ The Slack incoming-webhook URL is never a plain value. It is either:
   - an existing Secret in the MAS core namespace (default name "deployment-notifications-slack", key "webhook-url",
     see deployment_notifications.webhook_secret_name / webhook_secret_key).
 
-"Deployed by" is the ArgoCD user that started the sync of the instance root Application (operation.initiatedBy). An optional
-ConfigMap in the ArgoCD namespace (default name "deployment-notifications-users", key "users.json", e.g.
-{"jane@example.com": "U0123ABCD"}) maps that user to a Slack ID so the person is @-mentioned.
+"Deployed by" is the ArgoCD user that started the sync (operation.initiatedBy), read from the suite Application
+(suite.<cluster>.<instance>, which these hooks run on) and, if that sync was automated, from the instance root Application
+(instance.<cluster>.<instance>). An optional ConfigMap in the ArgoCD namespace (default name "deployment-notifications-users",
+key "users.json", e.g. {"jane@example.com": "U0123ABCD"}) maps that user to a Slack ID so the person is @-mentioned.
 */}}
 {{- $dn := .Values.deployment_notifications | default dict }}
 {{- if and $dn.enabled .Values.application_admin_role }}
@@ -32,7 +33,8 @@ Use the build/bin/set-cli-image-digest.sh script to update this value across all
 
 {{- $ns := printf "mas-%s-core" .Values.instance_id }}
 {{- $argo_ns := .Values.argo_namespace | default "openshift-gitops" }}
-{{- $app_name := printf "instance.%s.%s" .Values.cluster_id .Values.instance_id }}
+{{- $app_name := printf "suite.%s.%s" .Values.cluster_id .Values.instance_id }}
+{{- $root_app_name := printf "instance.%s.%s" .Values.cluster_id .Values.instance_id }}
 {{- $ann := .Values.mas_annotations | default dict }}
 {{- $domain := .Values.mas_domain | default .Values.domain | default "" }}
 {{- $tenant := index $ann "mas.ibm.com/saasTenantId" | default .Values.instance_id }}
@@ -121,7 +123,7 @@ stringData:
 {{- end }}
 
 ---
-# Read-only access to this instance's root Application, the user mapping ConfigMap and the ArgoCD route.
+# Read-only access to this instance's suite and root Applications, the user mapping ConfigMap and the ArgoCD route.
 # These live in the ArgoCD namespace, so a ClusterRole limited by resourceNames is used (as in 08-predelete-wait-for-configs).
 kind: ClusterRole
 apiVersion: rbac.authorization.k8s.io/v1
@@ -138,7 +140,7 @@ metadata:
 rules:
   - apiGroups: ["argoproj.io"]
     resources: ["applications"]
-    resourceNames: [{{ $app_name | quote }}]
+    resourceNames: [{{ $app_name | quote }}, {{ $root_app_name | quote }}]
     verbs: ["get"]
   - apiGroups: [""]
     resources: ["configmaps"]
@@ -233,6 +235,8 @@ spec:
               value: {{ $argo_ns | quote }}
             - name: APP_NAME
               value: {{ $app_name | quote }}
+            - name: ROOT_APP_NAME
+              value: {{ $root_app_name | quote }}
             - name: TENANT_NAME
               value: {{ $tenant | quote }}
             - name: INSTANCE_ID
@@ -268,14 +272,15 @@ spec:
                 exit 0
               fi
 
-              # --- Details of the sync (read from this instance's root Application) ---
+              # --- Details of the sync (read from the suite Application, then the instance root Application) ---
               APP_JSON=$(oc get applications.argoproj.io "${APP_NAME}" -n "${ARGO_NAMESPACE}" -o json 2>/dev/null || echo '{}')
-              INITIATED_BY=$(echo "${APP_JSON}" | jq -r '.operation.initiatedBy.username // .status.operationState.operation.initiatedBy.username // empty')
-              AUTOMATED=$(echo "${APP_JSON}" | jq -r '.operation.initiatedBy.automated // .status.operationState.operation.initiatedBy.automated // false')
+              ROOT_JSON=$(oc get applications.argoproj.io "${ROOT_APP_NAME}" -n "${ARGO_NAMESPACE}" -o json 2>/dev/null || echo '{}')
+              # First non-automated initiator found: suite app first, then instance root
+              INITIATED_BY=$(printf '%s\n%s\n' "${APP_JSON}" "${ROOT_JSON}" | jq -rs '[.[] | (.operation.initiatedBy // .status.operationState.operation.initiatedBy // {}) | select((.automated // false) != true and (.username // "") != "") | .username] | first // empty' 2>/dev/null || true)
 
               # --- Deployed by: the ArgoCD user that started the sync, mapped to a Slack ID if known ---
               WHO=""
-              if [ "${AUTOMATED}" != "true" ] && [ -n "${INITIATED_BY}" ]; then
+              if [ -n "${INITIATED_BY}" ]; then
                 USERS_JSON=$(oc get configmap "${USERS_CONFIGMAP}" -n "${ARGO_NAMESPACE}" -o jsonpath='{.data.users\.json}' 2>/dev/null || true)
                 [ -z "${USERS_JSON}" ] && USERS_JSON='{}'
                 SLACK_ID=$(echo "${USERS_JSON}" | jq -r --arg u "${INITIATED_BY}" '.[$u] // empty' 2>/dev/null || true)

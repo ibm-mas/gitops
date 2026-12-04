@@ -24,7 +24,7 @@ Increment this value whenever you make a change to an immutable field of the Job
 E.g. passing in a new environment variable.
 Included in $_job_hash (see below).
 */}}
-{{- $_job_version := "v1" }}
+{{- $_job_version := "v2" }}
 
 {{- /*
 10 char hash appended to the job name taking into account $_job_config_values, $_job_version and $_cli_image_digest
@@ -98,6 +98,14 @@ rules:
       - zenservices
     resourceNames:
       - lite-cr
+  - verbs:
+      - get
+    apiGroups:
+      - cpd.ibm.com
+    resources:
+      - ibmcpds
+    resourceNames:
+      - {{ .Values.cpd_platform_cr_name }}
 
 ---
 kind: RoleBinding
@@ -155,6 +163,8 @@ spec:
           env:
             - name: CPD_INSTANCE_NAMESPACE
               value: {{ .Values.cpd_instance_namespace }}
+            - name: CPD_PLATFORM_CR_NAME
+              value: {{ .Values.cpd_platform_cr_name }}
           command:
             - /bin/sh
             - -c
@@ -167,15 +177,19 @@ spec:
               echo "================================================================================"
               echo
 
-              # The ZenService is created by the CPD platform (Ibmcpd) and takes a while to complete.
-              # Wait for the URL to be published rather than failing immediately (up to 60 minutes).
+              # The credentials and the URL are only final once the CPD platform (Ibmcpd) and the ZenService
+              # have finished. Wait for both to report Completed (up to 60 minutes), then read the URL.
+              # This job can be recreated at any time (e.g. deleted and re-synced), so it must not assume
+              # that the platform is already up.
               URL=""
               for i in $(seq 1 120); do
-                URL=$(oc get ZenService lite-cr -o jsonpath="{.status.url}" -n ${CPD_INSTANCE_NAMESPACE} --ignore-not-found)
-                if [[ -n ${URL} ]]; then
+                PLATFORM_STATUS=$(oc get Ibmcpd ${CPD_PLATFORM_CR_NAME} -o jsonpath="{.status.controlPlaneStatus}" -n ${CPD_INSTANCE_NAMESPACE} --ignore-not-found)
+                ZEN_STATUS=$(oc get ZenService lite-cr -o jsonpath="{.status.zenStatus}" -n ${CPD_INSTANCE_NAMESPACE} --ignore-not-found)
+                if [[ "${PLATFORM_STATUS}" == "Completed" && "${ZEN_STATUS}" == "Completed" ]]; then
+                  URL=$(oc get ZenService lite-cr -o jsonpath="{.status.url}" -n ${CPD_INSTANCE_NAMESPACE} --ignore-not-found)
                   break
                 fi
-                echo "[${i}/120] ZenService lite-cr url not available yet, retrying in 30s"
+                echo "[${i}/120] CPD platform not completed yet (Ibmcpd: ${PLATFORM_STATUS:-unknown}, ZenService: ${ZEN_STATUS:-unknown}), retrying in 30s"
                 sleep 30
               done
 

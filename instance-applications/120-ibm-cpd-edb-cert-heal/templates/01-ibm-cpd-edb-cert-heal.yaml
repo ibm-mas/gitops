@@ -1,0 +1,289 @@
+{{- /*
+Meaningful prefix for the job resource name. Must be under 52 chars in length to leave room for the 11 chars reserved for '-' and $_job_hash.
+*/}}
+{{- $_job_name_prefix := "cpd-edb-cert-heal" }}
+
+{{- /*
+Use the build/bin/set-cli-image-digest.sh script to update this value across all charts.
+Included in $_job_hash (see below).
+*/}}
+{{- $_cli_image_digest := "sha256:e6c8f8a02b4bd44026dac280b1d006e60d55e15ee189fce18be7c6922879f8b6" }}
+
+{{- /*
+A dict of values that influence the behaviour of the job in some way.
+Any changes to values in this dict will trigger a rerun of the job.
+Since jobs must be idemopotent, it's generally safe to pass in values here that are not
+strictly necessary (i.e. including some values that don't actually influence job behaviour).
+We may want to refine this further though for jobs that can take a long time to complete.
+Included in $_job_hash (see below).
+*/}}
+{{- $_job_config_values := omit .Values "junitreporter" }}
+
+{{- /*
+Increment this value whenever you make a change to an immutable field of the Job resource.
+E.g. passing in a new environment variable.
+Included in $_job_hash (see below).
+*/}}
+{{- $_job_version := "v2" }}
+
+{{- /*
+10 char hash appended to the job name taking into account $_job_config_values, $_job_version and $_cli_image_digest
+This is to ensure ArgoCD will create a new job resource intead of attempting (and failing) to update an
+immutable field of any existing Job resource.
+*/}}
+{{- $_job_hash := print ($_job_config_values | toYaml) $_cli_image_digest $_job_version | adler32sum }}
+
+{{- $_job_name := join "-" (list $_job_name_prefix $_job_hash )}}
+
+{{- /*
+Set as the value for the mas.ibm.com/job-cleanup-group label on the Job resource.
+
+When the auto_delete flag is not set on the root application, a CronJob in the cluster uses this label 
+to identify old Job resources that should be pruned on behalf of ArgoCD.
+
+Any Job resources in the same namespace that have the mas.ibm.com/job-cleanup-group with this value
+will be considered to belong to the same cleanup group. All but the most recent (i.e. with the latest "creation_timestamp")
+Jobs will be automatically deleted.
+
+$_job_cleanup_group can usually just be based on $_job_name_prefix. There are some special cases
+where multiple Jobs are created in our templates using a Helm loop. In those cases, additional descriminators
+must be added to $_job_cleanup_group.
+
+By convention, we sha1sum this value to guarantee we never exceed the 63 char limit regardless of which discriminators
+are required here.
+
+*/}}
+{{- $_job_cleanup_group := cat $_job_name_prefix | sha1sum }}
+
+---
+kind: ServiceAccount
+apiVersion: v1
+metadata:
+  name: cpd-edb-cert-heal-sa
+  namespace: "{{ .Values.cpd_operators_namespace }}"
+  annotations:
+    argocd.argoproj.io/sync-wave: "001"
+{{- if .Values.custom_labels }}
+  labels:
+{{ .Values.custom_labels | toYaml | indent 4 }}
+{{- end }}
+
+---
+kind: Role
+apiVersion: rbac.authorization.k8s.io/v1
+metadata:
+  name: cpd-edb-cert-heal-role
+  namespace: "{{ .Values.cpd_instance_namespace }}"
+  annotations:
+    argocd.argoproj.io/sync-wave: "001"
+{{- if .Values.custom_labels }}
+  labels:
+{{ .Values.custom_labels | toYaml | indent 4 }}
+{{- end }}
+rules:
+  # The marker ConfigMap written by cpd-upg-cleanup tells whether this is an upgrade from 5.3.x.
+  - verbs:
+      - get
+    apiGroups:
+      - ""
+    resources:
+      - configmaps
+    resourceNames:
+      - cpd-540-upgrade-marker
+  # Secrets are read to compare each cert-manager issued TLS secret with the current CA,
+  # and the stale ones are deleted so that cert-manager reissues them.
+  - verbs:
+      - get
+      - list
+      - delete
+    apiGroups:
+      - ""
+    resources:
+      - secrets
+  # Clusters are annotated to make the EDB operator reconcile after the certificates were reissued.
+  - verbs:
+      - get
+      - list
+      - patch
+    apiGroups:
+      - postgresql.k8s.enterprisedb.io
+    resources:
+      - clusters
+
+---
+kind: RoleBinding
+apiVersion: rbac.authorization.k8s.io/v1
+metadata:
+  name: cpd-edb-cert-heal-rb
+  namespace: "{{ .Values.cpd_instance_namespace }}"
+  annotations:
+    argocd.argoproj.io/sync-wave: "002"
+{{- if .Values.custom_labels }}
+  labels:
+{{ .Values.custom_labels | toYaml | indent 4 }}
+{{- end }}
+subjects:
+  - kind: ServiceAccount
+    name: cpd-edb-cert-heal-sa
+    namespace: "{{ .Values.cpd_operators_namespace }}"
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: cpd-edb-cert-heal-role
+
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $_job_name }}
+  namespace: "{{ .Values.cpd_operators_namespace }}"
+  annotations:
+    argocd.argoproj.io/sync-wave: "003"
+  labels:
+    mas.ibm.com/job-cleanup-group: {{ $_job_cleanup_group }}
+{{- if .Values.custom_labels }}
+{{ .Values.custom_labels | toYaml | indent 4 }}
+{{- end }}
+spec:
+  template:
+{{- if .Values.custom_labels }}
+    metadata:
+      labels:
+{{ .Values.custom_labels | toYaml | indent 8 }}
+{{- end }}
+    spec:
+      containers:
+        - name: run
+          image: {{ .Values.cli_image_repo | default "quay.io/ibmmas/cli" }}@{{ $_cli_image_digest }}
+          imagePullPolicy: IfNotPresent
+          resources:
+            limits:
+              cpu: 200m
+              memory: 512Mi
+            requests:
+              cpu: 10m
+              memory: 64Mi
+          env:
+            - name: CPD_INSTANCE_NAMESPACE
+              value: {{ .Values.cpd_instance_namespace }}
+          command:
+            - /bin/bash
+            - -c
+            - |
+
+              set -e
+
+              echo "================================================================================"
+              echo "Heal EDB Postgres clusters whose TLS certificates were signed by a previous CA"
+              echo "================================================================================"
+              echo
+              echo "The CPFS CA (cs-ca-certificate) can be reissued after the EDB clusters of Spark/CCS"
+              echo "already received their certificates. The EDB operator then reports"
+              echo "'x509: certificate signed by unknown authority' and the clusters never become healthy."
+              echo "This job deletes the cert-manager issued secrets that no longer verify against the current"
+              echo "CA so that cert-manager reissues them, then makes the EDB operator reconcile the cluster."
+              echo
+
+              # Only needed when upgrading from 5.3.x: cpd-upg-cleanup (wave 086, cpd-operators) records the upgrade
+              # in this ConfigMap. A fresh 5.4.0 install gets all certificates from the same CA, so nothing to heal.
+              if ! oc get configmap cpd-540-upgrade-marker -n ${CPD_INSTANCE_NAMESPACE} >/dev/null 2>&1; then
+                echo "No 5.3.x to 5.4.0 upgrade recorded (ConfigMap cpd-540-upgrade-marker not found), nothing to do"
+                exit 0
+              fi
+              echo "5.3.x to 5.4.0 upgrade recorded, checking the EDB clusters"
+              echo
+
+              CA_FILE=/tmp/zen-ca.crt
+              CLUSTER_KIND=cluster.postgresql.k8s.enterprisedb.io
+
+              # Wait for the CA secret that the EDB clusters are configured with (published by Zen)
+              for i in $(seq 1 60); do
+                oc get secret zen-ca-cert-secret -n ${CPD_INSTANCE_NAMESPACE} -o jsonpath='{.data.ca\.crt}' 2>/dev/null | base64 -d > ${CA_FILE} || true
+                if [[ -s ${CA_FILE} ]]; then
+                  break
+                fi
+                echo "[${i}/60] zen-ca-cert-secret not available yet, retrying in 30s"
+                sleep 30
+              done
+              if [[ ! -s ${CA_FILE} ]]; then
+                echo "zen-ca-cert-secret is not available after 30 minutes, exiting..."
+                exit 1
+              fi
+
+              # Returns 0 when the certificate in secret $1 does NOT verify against the current CA
+              is_stale() {
+                ! oc get secret "$1" -n ${CPD_INSTANCE_NAMESPACE} -o jsonpath='{.data.tls\.crt}' | base64 -d | openssl verify -CAfile ${CA_FILE} >/dev/null 2>&1
+              }
+
+              # Names of the cert-manager issued TLS secrets that belong to the given Cloud Pak add-on
+              addon_secrets() {
+                oc get secret -n ${CPD_INSTANCE_NAMESPACE} -l "icpdsupport/addOnId=$1" -o json \
+                  | jq -r '.items[] | select(.metadata.annotations["cert-manager.io/certificate-name"] != null) | select(.metadata.annotations["cert-manager.io/issuer-name"] == "zen-tls-issuer") | .metadata.name'
+              }
+
+              # Names and add-on ids of the EDB clusters that report an unknown authority
+              failing_clusters() {
+                oc get ${CLUSTER_KIND} -n ${CPD_INSTANCE_NAMESPACE} -o json \
+                  | jq -r '.items[] | select((.status.phaseReason // "") | test("unknown authority")) | select(.metadata.labels["icpdsupport/addOnId"] != null) | .metadata.name + " " + .metadata.labels["icpdsupport/addOnId"]'
+              }
+
+              # Clusters appear only when the CPD services (Spark, CCS, ...) are installed, which happens at the same
+              # wave as this job. Keep watching for up to 60 minutes and finish once clusters exist and none is failing.
+              HEALTHY_CHECKS=0
+              for i in $(seq 1 120); do
+                CLUSTER_COUNT=$(oc get ${CLUSTER_KIND} -n ${CPD_INSTANCE_NAMESPACE} -o name 2>/dev/null | wc -l)
+                FAILING=$(failing_clusters)
+
+                if [[ -z "${FAILING}" ]]; then
+                  if [[ ${CLUSTER_COUNT} -gt 0 ]]; then
+                    HEALTHY_CHECKS=$((HEALTHY_CHECKS+1))
+                    echo "[${i}/120] ${CLUSTER_COUNT} EDB cluster(s) found, none reports an unknown authority (${HEALTHY_CHECKS}/10)"
+                    if [[ ${HEALTHY_CHECKS} -ge 10 ]]; then
+                      echo "No EDB cluster is affected, nothing to do"
+                      exit 0
+                    fi
+                  else
+                    echo "[${i}/120] no EDB cluster found yet"
+                  fi
+                else
+                  HEALTHY_CHECKS=0
+                  while read -r CLUSTER ADDON; do
+                    echo "EDB cluster ${CLUSTER} (add-on ${ADDON}) reports an unknown authority"
+                    DELETED=""
+                    for SECRET in $(addon_secrets ${ADDON}); do
+                      if is_stale ${SECRET}; then
+                        echo "Deleting secret ${SECRET}: its certificate does not verify against the current CA"
+                        oc delete secret ${SECRET} -n ${CPD_INSTANCE_NAMESPACE} --ignore-not-found
+                        DELETED="${DELETED} ${SECRET}"
+                      fi
+                    done
+
+                    # cert-manager recreates the deleted secrets from their Certificate resources
+                    for SECRET in ${DELETED}; do
+                      for j in $(seq 1 30); do
+                        if oc get secret ${SECRET} -n ${CPD_INSTANCE_NAMESPACE} >/dev/null 2>&1; then
+                          echo "Secret ${SECRET} was reissued"
+                          break
+                        fi
+                        sleep 10
+                      done
+                    done
+
+                    # The EDB operator only re-evaluates the certificates when the cluster is reconciled
+                    echo "Requesting a reconcile of EDB cluster ${CLUSTER}"
+                    oc annotate ${CLUSTER_KIND} ${CLUSTER} -n ${CPD_INSTANCE_NAMESPACE} --overwrite mas.ibm.com/edb-cert-heal="$(date +%s)"
+                  done <<< "${FAILING}"
+                fi
+                sleep 30
+              done
+
+              if [[ -n "$(failing_clusters)" ]]; then
+                echo "EDB cluster(s) still report an unknown authority after 60 minutes:"
+                failing_clusters
+                exit 1
+              fi
+              echo "Done"
+
+      restartPolicy: Never
+      serviceAccountName: cpd-edb-cert-heal-sa
+  backoffLimit: 4

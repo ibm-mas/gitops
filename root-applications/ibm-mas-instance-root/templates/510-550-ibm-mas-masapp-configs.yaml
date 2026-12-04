@@ -18,6 +18,9 @@ metadata:
     {{- if and $.Values.notifications $.Values.notifications.slack_channel_id }}
     notifications.argoproj.io/subscribe.on-sync-failed.workspace1: {{ $.Values.notifications.slack_channel_id }}
     notifications.argoproj.io/subscribe.on-sync-succeeded.workspace1: {{ $.Values.notifications.slack_channel_id }}
+    {{- if eq $value.mas_app_id "manage" }}
+    {{- include "ibm-mas-instance-root.custom-status-notifications" $ | nindent 4 }}
+    {{- end }}
     {{- end }}
   finalizers:
     - resources-finalizer.argocd.argoproj.io
@@ -94,6 +97,18 @@ spec:
 
             {{- if $.Values.custom_labels }}
             custom_labels: {{ $.Values.custom_labels | toYaml | nindent 14 }}
+            {{- end }}
+
+            {{- if and $.Values.ibm_mas_suite $.Values.ibm_mas_suite.domain }}
+            domain: "{{ $.Values.ibm_mas_suite.domain }}"
+            {{- end }}
+
+            {{- if $.Values.last_deployment_requester_email }}
+            last_deployment_requester_email: "{{ $.Values.last_deployment_requester_email }}"
+            {{- end }}
+
+            {{- if and $.Values.notifications $.Values.notifications.slack_webhook_url }}
+            slack_webhook_url: "{{ $.Values.notifications.slack_webhook_url }}"
             {{- end }}
 
             {{- if $.Values.ibm_mas_suite }}

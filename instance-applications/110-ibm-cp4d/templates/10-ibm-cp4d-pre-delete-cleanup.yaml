@@ -1,0 +1,475 @@
+{{- /*
+PreDelete cleanup for a CPD instance. Runs when the cp4d Application is deleted and removes, in order:
+  1. the CPD service CRs, ZenExtensions, ZenService and Ibmcpd in the instance namespace
+  2. the common services / OLM objects that hold finalizers (OperandRequests, CommonService, NamespaceScope, Subscriptions)
+  3. the IBM Licensing operator Subscription and CSV in the cs-control namespace (OLM creates the CSV, so it is not
+     removed when the cscontrol Application is deleted and a stale one makes the next install unhealthy)
+  4. the instance namespace, then the operators namespace
+
+The ServiceAccount and RBAC are created as PreDelete hooks (same pattern as the suite chart) so that they exist
+when the hook runs, regardless of whether the cp4doperator application (which owns cpd-sa) has already been deleted.
+The hook objects (ServiceAccount, RBAC, Job) live in the instance syncres namespace, not in a CPD namespace. The Job
+deletes both CPD namespaces, so running it inside one of them makes ArgoCD fail the hook with "namespace not found".
+The cluster-scoped IBMLicensing singleton is shared between instances and is deliberately NOT removed.
+*/}}
+{{- /*
+Use the build/bin/set-cli-image-digest.sh script to update this value across all charts.
+*/}}
+{{- $_cli_image_digest := "sha256:557ed289820a6919915b336ec034dc1d0c9613aa7f8b83667ee3a89ba22c8364" }}
+{{- $sa_name := "cpd-predelete-cleanup-sa" }}
+{{- $role_name := "cpd-predelete-cleanup-r" }}
+{{- $cr_name := printf "cpd-predelete-cleanup-cr-%s" .Values.instance_id }}
+{{- $ops_ns := .Values.cpd_operators_namespace }}
+{{- $inst_ns := .Values.cpd_instance_namespace }}
+{{- $hook_ns := printf "mas-%s-syncres" .Values.instance_id }}
+{{- $cs_ns := .Values.cpd_cs_control_namespace | default "" }}
+{{- $admin_crb_name := printf "cpd-instance-admin-rbac-%s" .Values.instance_id }}
+{{- $rsi_webhook_name := printf "rsi-webhook-cfg-%s" .Values.cpd_instance_namespace }}
+
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $sa_name }}
+  namespace: {{ $hook_ns }}
+  annotations:
+    argocd.argoproj.io/hook: PreDelete
+    argocd.argoproj.io/hook-delete-policy: HookSucceeded,HookFailed,BeforeHookCreation
+{{- if .Values.custom_labels }}
+  labels:
+{{ .Values.custom_labels | toYaml | indent 4 }}
+{{- end }}
+
+---
+# Instance namespace: CPD service CRs, ZenExtensions, ZenService, Ibmcpd and the common services objects
+kind: Role
+apiVersion: rbac.authorization.k8s.io/v1
+metadata:
+  name: {{ $role_name }}
+  namespace: {{ $inst_ns }}
+  annotations:
+    argocd.argoproj.io/hook: PreDelete
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+{{- if .Values.custom_labels }}
+  labels:
+{{ .Values.custom_labels | toYaml | indent 4 }}
+{{- end }}
+rules:
+  - verbs:
+      - get
+      - list
+      - watch
+      - delete
+      - deletecollection
+      - patch
+    apiGroups:
+      - ws.cpd.ibm.com
+      - ccs.cpd.ibm.com
+      - datarefinery.cpd.ibm.com
+      - ca.cpd.ibm.com
+      - spssmodeler.cpd.ibm.com
+      - wml.cpd.ibm.com
+      - ae.cpd.ibm.com
+      - canvasbase.cpd.ibm.com
+      - zen.cpd.ibm.com
+      - cpd.ibm.com
+      - operator.ibm.com
+      - operators.coreos.com
+      - oidc.security.ibm.com
+    resources:
+      - ws
+      - notebookruntimes
+      - ccs
+      - datarefinery
+      - caservices
+      - spss
+      - wmlbases
+      - analyticsengines
+      - canvasbase
+      - zenextensions
+      - zenservices
+      - ibmcpds
+      - clients
+      - operandrequests
+      - operandbindinfos
+      - commonservices
+      - namespacescopes
+      - subscriptions
+
+---
+kind: RoleBinding
+apiVersion: rbac.authorization.k8s.io/v1
+metadata:
+  name: {{ $role_name }}
+  namespace: {{ $inst_ns }}
+  annotations:
+    argocd.argoproj.io/hook: PreDelete
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+{{- if .Values.custom_labels }}
+  labels:
+{{ .Values.custom_labels | toYaml | indent 4 }}
+{{- end }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $sa_name }}
+    namespace: {{ $hook_ns }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $role_name }}
+
+---
+# Operators namespace: common services objects and operator Subscriptions
+kind: Role
+apiVersion: rbac.authorization.k8s.io/v1
+metadata:
+  name: {{ $role_name }}
+  namespace: {{ $ops_ns }}
+  annotations:
+    argocd.argoproj.io/hook: PreDelete
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+{{- if .Values.custom_labels }}
+  labels:
+{{ .Values.custom_labels | toYaml | indent 4 }}
+{{- end }}
+rules:
+  - verbs:
+      - get
+      - list
+      - watch
+      - delete
+      - deletecollection
+      - patch
+    apiGroups:
+      - operator.ibm.com
+      - operators.coreos.com
+    resources:
+      - operandrequests
+      - operandbindinfos
+      - commonservices
+      - namespacescopes
+      - subscriptions
+
+---
+kind: RoleBinding
+apiVersion: rbac.authorization.k8s.io/v1
+metadata:
+  name: {{ $role_name }}
+  namespace: {{ $ops_ns }}
+  annotations:
+    argocd.argoproj.io/hook: PreDelete
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+{{- if .Values.custom_labels }}
+  labels:
+{{ .Values.custom_labels | toYaml | indent 4 }}
+{{- end }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $sa_name }}
+    namespace: {{ $hook_ns }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $role_name }}
+
+{{- if $cs_ns }}
+
+---
+# cs-control namespace: only the IBM Licensing operator Subscription and its CSV
+kind: Role
+apiVersion: rbac.authorization.k8s.io/v1
+metadata:
+  name: {{ $role_name }}
+  namespace: {{ $cs_ns }}
+  annotations:
+    argocd.argoproj.io/hook: PreDelete
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+{{- if .Values.custom_labels }}
+  labels:
+{{ .Values.custom_labels | toYaml | indent 4 }}
+{{- end }}
+rules:
+  - verbs:
+      - get
+      - list
+      - watch
+      - delete
+    apiGroups:
+      - operators.coreos.com
+    resources:
+      - subscriptions
+      - clusterserviceversions
+
+---
+kind: RoleBinding
+apiVersion: rbac.authorization.k8s.io/v1
+metadata:
+  name: {{ $role_name }}
+  namespace: {{ $cs_ns }}
+  annotations:
+    argocd.argoproj.io/hook: PreDelete
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+{{- if .Values.custom_labels }}
+  labels:
+{{ .Values.custom_labels | toYaml | indent 4 }}
+{{- end }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $sa_name }}
+    namespace: {{ $hook_ns }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $role_name }}
+{{- end }}
+
+---
+# Namespaces cannot be deleted with a Role. Limited to exactly the two namespaces of this CPD instance.
+# Also limited to the two cluster-scoped objects of this instance that nothing else removes on deprovision:
+# the Zen RSI MutatingWebhookConfiguration (created by the Zen operator) and the admin ClusterRoleBinding.
+kind: ClusterRole
+apiVersion: rbac.authorization.k8s.io/v1
+metadata:
+  name: {{ $cr_name }}
+  annotations:
+    argocd.argoproj.io/hook: PreDelete
+    argocd.argoproj.io/hook-delete-policy: HookSucceeded,HookFailed,BeforeHookCreation
+{{- if .Values.custom_labels }}
+  labels:
+{{ .Values.custom_labels | toYaml | indent 4 }}
+{{- end }}
+rules:
+  - verbs:
+      - get
+      - list
+      - watch
+      - delete
+    apiGroups:
+      - ""
+    resources:
+      - namespaces
+    resourceNames:
+      - {{ $inst_ns }}
+      - {{ $ops_ns }}
+  - verbs:
+      - get
+      - delete
+    apiGroups:
+      - admissionregistration.k8s.io
+    resources:
+      - mutatingwebhookconfigurations
+    resourceNames:
+      - {{ $rsi_webhook_name }}
+  - verbs:
+      - get
+      - delete
+    apiGroups:
+      - rbac.authorization.k8s.io
+    resources:
+      - clusterrolebindings
+    resourceNames:
+      - {{ $admin_crb_name }}
+
+---
+kind: ClusterRoleBinding
+apiVersion: rbac.authorization.k8s.io/v1
+metadata:
+  name: {{ $cr_name }}
+  annotations:
+    argocd.argoproj.io/hook: PreDelete
+    argocd.argoproj.io/hook-delete-policy: HookSucceeded,HookFailed,BeforeHookCreation
+{{- if .Values.custom_labels }}
+  labels:
+{{ .Values.custom_labels | toYaml | indent 4 }}
+{{- end }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $sa_name }}
+    namespace: {{ $hook_ns }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $cr_name }}
+
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: cp4d-services-pre-delete-cleanup
+  namespace: {{ $hook_ns }}
+  annotations:
+    argocd.argoproj.io/hook: PreDelete
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+{{- if .Values.custom_labels }}
+  labels:
+{{ .Values.custom_labels | toYaml | indent 4 }}
+{{- end }}
+spec:
+  backoffLimit: 2
+  activeDeadlineSeconds: 3600
+  template:
+{{- if .Values.custom_labels }}
+    metadata:
+      labels:
+{{ .Values.custom_labels | toYaml | indent 8 }}
+{{- end }}
+    spec:
+      serviceAccountName: {{ $sa_name }}
+      restartPolicy: OnFailure
+      securityContext:
+        runAsNonRoot: true
+      containers:
+        - name: cleanup
+          image: {{ .Values.cli_image_repo | default "quay.io/ibmmas/cli" }}@{{ $_cli_image_digest }}
+          imagePullPolicy: IfNotPresent
+          resources:
+            limits:
+              cpu: 200m
+              memory: 512Mi
+            requests:
+              cpu: 10m
+              memory: 64Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          env:
+            - name: CPD_INSTANCE_NAMESPACE
+              value: {{ $inst_ns }}
+            - name: CPD_OPERATORS_NAMESPACE
+              value: {{ $ops_ns }}
+            - name: RSI_WEBHOOK_NAME
+              value: {{ $rsi_webhook_name }}
+            - name: ADMIN_CRB_NAME
+              value: {{ $admin_crb_name }}
+            - name: CS_CONTROL_NAMESPACE
+              value: {{ $cs_ns | quote }}
+          command:
+            - /bin/bash
+            - -c
+            - |
+              inst_ns=${CPD_INSTANCE_NAMESPACE}
+              ops_ns=${CPD_OPERATORS_NAMESPACE}
+
+              # Why this Job exists:
+              # The service CRs below carry finalizers that only their operator can clear. The CPD service
+              # apps are separate ArgoCD Applications, so an operator can be removed before its CRs are gone.
+              # The CRs are then stuck in Terminating and block the Application deletion (seen on noble8 with
+              # NotebookRuntime). Some CRs, such as the perspective ZenExtensions, also have no owner and are
+              # never garbage-collected. Delete everything here, while the operators still exist.
+
+              # Remove the finalizers from every instance of a kind. Used for objects whose finalizer nothing
+              # is clearing (typically the owning operator is already gone), so they are not stuck in Terminating.
+              strip_finalizers() {
+                kind=$1
+                kns=$2
+                for name in $(oc get $kind -n $kns -o name 2>/dev/null); do
+                  echo "$name still present in $kns, removing finalizers"
+                  oc patch $name -n $kns --type=merge -p '{"metadata":{"finalizers":null}}' || echo "$name: finalizer removal failed"
+                done
+              }
+
+              # Delete every instance of a kind in a namespace and wait for it. Anything still present after
+              # the timeout gets its finalizers removed.
+              delete_kind() {
+                kind=$1
+                kns=$2
+                oc delete $kind --all -n $kns --ignore-not-found=true --timeout=120s || echo "$kind in $kns: delete did not finish in time"
+                strip_finalizers $kind $kns
+              }
+
+              # Leaf CRs first, then ws and the core CRs they depend on.
+              service_kinds="notebookruntimes.ws.cpd.ibm.com
+              caservices.ca.cpd.ibm.com
+              spss.spssmodeler.cpd.ibm.com
+              wmlbases.wml.cpd.ibm.com
+              analyticsengines.ae.cpd.ibm.com
+              ws.ws.cpd.ibm.com
+              datarefinery.datarefinery.cpd.ibm.com
+              ccs.ccs.cpd.ibm.com
+              canvasbase.canvasbase.cpd.ibm.com"
+
+              echo "Deleting service CRs in $inst_ns"
+              for kind in $service_kinds; do
+                delete_kind $kind $inst_ns
+              done
+
+              # ZenExtensions owned by the CRs above are garbage-collected, but some have no owner.
+              echo "Deleting ZenExtensions in $inst_ns"
+              delete_kind zenextensions.zen.cpd.ibm.com $inst_ns
+
+              # Platform CRs last: the services above depend on Zen and the CPD platform operator.
+              echo "Deleting ZenService and Ibmcpd in $inst_ns"
+              delete_kind zenservices.zen.cpd.ibm.com $inst_ns
+              delete_kind ibmcpds.cpd.ibm.com $inst_ns
+
+              # The Zen client registration has a finalizer that only the IAM operator clears.
+              echo "Deleting OIDC clients in $inst_ns"
+              delete_kind clients.oidc.security.ibm.com $inst_ns
+
+              # The Zen / CPD operators recreate the perspective ZenExtensions while they are running, so
+              # sweep again now that ZenService and Ibmcpd are gone and nothing reconciles them any more.
+              echo "Deleting ZenExtensions in $inst_ns (second pass)"
+              delete_kind zenextensions.zen.cpd.ibm.com $inst_ns
+
+              # Common services: OperandRequests first so ODLM can uninstall the operands it installed,
+              # then the CommonService / NamespaceScope CRs, then the Subscriptions so nothing is recreated.
+              # The cluster-scoped IBMLicensing is shared between instances and is left alone.
+              for kns in $inst_ns $ops_ns; do
+                echo "Deleting common services objects in $kns"
+                delete_kind operandrequests.operator.ibm.com $kns
+                # ODLM normally removes its OperandBindInfos with the OperandRequests. A leftover one
+                # (e.g. ibm-zen-bindinfo) has a finalizer that holds the namespace in Terminating.
+                delete_kind operandbindinfos.operator.ibm.com $kns
+                delete_kind commonservices.operator.ibm.com $kns
+                delete_kind namespacescopes.operator.ibm.com $kns
+                delete_kind subscriptions.operators.coreos.com $kns
+              done
+
+              # IBM Licensing operator in the cs-control namespace. OLM creates the CSV from the Subscription, so
+              # ArgoCD does not own it and it is left behind (and can end up Failed) when the cscontrol Application
+              # is deleted. Delete the Subscription first so OLM does not reinstall it, then the CSV.
+              # Only the Subscription and CSV are removed; the namespace and the IBMLicensing CR are left alone.
+              if [[ -n "${CS_CONTROL_NAMESPACE}" ]]; then
+                echo "Deleting IBM Licensing operator Subscription and CSV in ${CS_CONTROL_NAMESPACE}"
+                oc delete subscriptions.operators.coreos.com ibm-licensing-operator-app -n ${CS_CONTROL_NAMESPACE} --ignore-not-found=true --timeout=120s || echo "licensing subscription: delete did not finish in time"
+                for csv in $(oc get clusterserviceversions.operators.coreos.com -n ${CS_CONTROL_NAMESPACE} -o name 2>/dev/null | grep 'ibm-licensing-operator'); do
+                  oc delete $csv -n ${CS_CONTROL_NAMESPACE} --ignore-not-found=true --timeout=120s || echo "$csv: delete did not finish in time"
+                done
+              fi
+
+              # Cluster-scoped objects of this instance. The RSI webhook is created by the Zen operator and is not
+              # owned by any Application, so it is left behind if it is not removed here. Both names are fixed
+              # by this chart and the Role above only allows these two names.
+              echo "Deleting cluster-scoped objects of this instance"
+              oc delete mutatingwebhookconfiguration ${RSI_WEBHOOK_NAME} --ignore-not-found=true || echo "webhook ${RSI_WEBHOOK_NAME}: delete failed"
+              oc delete clusterrolebinding ${ADMIN_CRB_NAME} --ignore-not-found=true || echo "clusterrolebinding ${ADMIN_CRB_NAME}: delete failed"
+
+              # Never delete a system namespace, even if the values are misconfigured.
+              delete_namespace() {
+                n=$1
+                wait=$2
+                case "$n" in
+                  ""|default|kube-*|openshift|openshift-*)
+                    echo "Refusing to delete protected namespace '$n'"
+                    return 0
+                    ;;
+                esac
+                echo "Deleting namespace $n"
+                oc delete namespace $n --ignore-not-found=true --wait=$wait --timeout=300s || echo "namespace $n: delete did not finish in time"
+              }
+
+              # A service operator can re-add a finalizer, or recreate a CR, after its kind was handled above
+              # (seen with NotebookRuntime and WmlBase stuck in Terminating). Sweep the service CRs once more,
+              # now that the platform CRs are gone, so nothing blocks the namespace deletion.
+              echo "Final finalizer sweep of service CRs in $inst_ns"
+              for kind in $service_kinds; do
+                oc delete $kind --all -n $inst_ns --ignore-not-found=true --wait=false || true
+                strip_finalizers $kind $inst_ns
+              done
+
+              remaining=$(oc get zenextensions.zen.cpd.ibm.com -n $inst_ns --no-headers 2>/dev/null | wc -l)
+              echo "Remaining ZenExtensions: $remaining"
+
+              delete_namespace $inst_ns true
+              delete_namespace $ops_ns true

@@ -25,6 +25,7 @@ The following figure shows a tree of ArgoCD applications and Application Sets ge
 
 | Application | Template | Helm Chart |
 |-|-|-|
+|ArgoCD Notifications | {{ gitops_repo_file_link("root-applications/ibm-mas-cluster-root/templates/000-argocd-notifications.yaml", "000-argocd-notifications.yaml") }} | [000-argocd-notifications](charts/000-argocd-notifications.md) |
 |EFS CSI Driver | {{ gitops_repo_file_link("root-applications/ibm-mas-cluster-root/templates/000-efs-csi-driver.yaml", "000-efs-csi-driver.yaml") }} | [000-efs-csi-driver](charts/000-efs-csi-driver.md) |
 |IBM Operator Catalog | {{ gitops_repo_file_link("root-applications/ibm-mas-cluster-root/templates/000-ibm-operator-catalog-app.yaml", "000-ibm-operator-catalog-app.yaml") }} | [000-ibm-operator-catalog](charts/000-ibm-operator-catalog.md) |
 |Image Mirroring | {{ gitops_repo_file_link("root-applications/ibm-mas-cluster-root/templates/000-image-mirroring.yaml", "000-image-mirroring.yaml") }} | [000-image-mirroring](charts/000-image-mirroring.md) |
@@ -93,6 +94,7 @@ The {{ aiservice_instance_root_chart() }} also contains an ApplicationSet:
 | IBM Sync Resources | {{ gitops_repo_file_link("root-applications/ibm-mas-instance-root/templates/000-ibm-sync-resources.yaml", "000-ibm-sync-resources.yaml") }} | [000-ibm-sync-resources](charts/000-ibm-sync-resources.md) |
 | IBM Sync Jobs | {{ gitops_repo_file_link("root-applications/ibm-mas-instance-root/templates/010-ibm-sync-jobs.yaml", "010-ibm-sync-jobs.yaml") }} | [010-ibm-sync-jobs](charts/010-ibm-sync-jobs.md) |
 | IBM Sync Jobs CP4D | {{ gitops_repo_file_link("root-applications/ibm-mas-instance-root/templates/101-ibm-sync-jobs-cp4d.yaml", "101-ibm-sync-jobs-cp4d.yaml") }} | [101-ibm-sync-jobs-cp4d](charts/101-ibm-sync-jobs-cp4d.md) |
+| CP4D Post Verify | {{ gitops_repo_file_link("root-applications/ibm-mas-instance-root/templates/116-ibm-cp4d-post-verify-app.yaml", "116-ibm-cp4d-post-verify-app.yaml") }} | [116-ibm-cp4d-post-verify](charts/116-ibm-cp4d-post-verify.md) |
 | Post Sync Job CP4D Services | {{ gitops_repo_file_link("root-applications/ibm-mas-instance-root/templates/121-ibm-post-sync-job-cp4d-services.yaml", "121-ibm-post-sync-job-cp4d-services.yaml") }} | [121-ibm-post-sync-job-cp4d-services](charts/121-ibm-post-sync-job-cp4d-services.md) |
 | IBM Post Sync Jobs | {{ gitops_repo_file_link("root-applications/ibm-mas-instance-root/templates/600-ibm-post-sync-jobs.yaml", "600-ibm-post-sync-jobs.yaml") }} | [600-ibm-post-sync-jobs](charts/600-ibm-post-sync-jobs.md) |
 

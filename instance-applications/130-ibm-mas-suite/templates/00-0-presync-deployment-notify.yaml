@@ -9,8 +9,9 @@ The Job NEVER fails the sync: every error path exits 0.
 Enabled by the same switch as the custom ArgoCD failure/recovered/success alerts (MASCORE-21757): notifications.slack_channel_id
 (passed by the instance root as slack_channel_id).
 
-The Slack incoming-webhook URL is never a plain value. The Job reads it at run time from the "slack-webhook-url" key of the
-"argocd-notifications-secret" Secret in the ArgoCD namespace, the same Secret the ArgoCD notifications controller uses.
+The Slack incoming-webhook URL is never a plain value in git. It is the slack_webhook_url chart value (an AVP reference passed by the
+instance root from notifications.slack_webhook_url, the same way as for 510-550-ibm-mas-suite-app-config). When it is not set, the Job reads it at
+run time from the "slack-webhook-url" key of the "argocd-notifications-secret" Secret in the ArgoCD namespace, the same Secret the ArgoCD notifications controller uses.
 A Secret reference cannot cross namespaces, so the ClusterRole below allows "get" on that one Secret by name.
 
 "Deployed by" is the ArgoCD user that started the sync (operation.initiatedBy), read from the suite Application
@@ -47,6 +48,7 @@ Use the build/bin/set-cli-image-digest.sh script to update this value across all
 {{- $crb_name := printf "%s-deploy-notify-crb-%s" $phase.prefix $.Values.instance_id }}
 {{- $np_name := printf "%s-deploy-notify-np" $phase.prefix }}
 {{- $job_name := printf "%s-deploy-notify-job" $phase.prefix }}
+{{- $secret_name := printf "%s-deploy-notify-secret" $phase.prefix }}
 
 ---
 # Allow the Job pod to reach the K8S API and Slack
@@ -85,6 +87,28 @@ metadata:
 {{- if $.Values.custom_labels }}
   labels:
 {{ $.Values.custom_labels | toYaml | indent 4 }}
+{{- end }}
+{{- if $.Values.slack_webhook_url }}
+
+---
+# Slack webhook URL passed down as a chart value (notifications.slack_webhook_url, an AVP reference resolved at render time).
+# It only lives for the duration of the hook: the Secret is deleted when the Job succeeds.
+kind: Secret
+apiVersion: v1
+metadata:
+  name: {{ $secret_name }}
+  namespace: {{ $ns }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-100"
+    argocd.argoproj.io/hook: {{ $phase.hook }}
+    argocd.argoproj.io/hook-delete-policy: HookSucceeded,BeforeHookCreation
+{{- if $.Values.custom_labels }}
+  labels:
+{{ $.Values.custom_labels | toYaml | indent 4 }}
+{{- end }}
+type: Opaque
+stringData:
+  slack_webhook_url: {{ $.Values.slack_webhook_url | quote }}
 {{- end }}
 
 ---
@@ -221,6 +245,12 @@ spec:
               value: {{ $phase.state | quote }}
             - name: COLOR
               value: {{ $phase.color | quote }}
+            - name: SLACK_WEBHOOK_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secret_name }}
+                  key: slack_webhook_url
+                  optional: true
           volumeMounts:
             - name: tmp
               mountPath: /tmp
@@ -231,11 +261,14 @@ spec:
               # Notification only: NEVER fail (and so never block) the sync.
               trap 'exit 0' EXIT
 
-              # Slack webhook URL: the same Secret key the ArgoCD notifications controller uses (never logged)
-              SLACK_WEBHOOK_URL=$(oc get secret argocd-notifications-secret -n "${ARGO_NAMESPACE}" -o jsonpath='{.data.slack-webhook-url}' 2>/dev/null | base64 -d 2>/dev/null || true)
+              # Slack webhook URL (never logged): the slack_webhook_url chart value (env var above), else the key the
+              # ArgoCD notifications controller uses (argocd-notifications-secret)
+              if [ -z "${SLACK_WEBHOOK_URL}" ]; then
+                SLACK_WEBHOOK_URL=$(oc get secret argocd-notifications-secret -n "${ARGO_NAMESPACE}" -o jsonpath='{.data.slack-webhook-url}' 2>/dev/null | base64 -d 2>/dev/null || true)
+              fi
               export SLACK_WEBHOOK_URL
               if [ -z "${SLACK_WEBHOOK_URL}" ]; then
-                echo "No Slack webhook found (key slack-webhook-url of argocd-notifications-secret); skipping notification"
+                echo "No Slack webhook found (chart value slack_webhook_url or key slack-webhook-url of argocd-notifications-secret); skipping notification"
                 exit 0
               fi
 

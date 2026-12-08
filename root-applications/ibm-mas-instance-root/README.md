@@ -199,7 +199,7 @@ Each MAS component (SLS, Suite, Db2, CP4D, applications) has its own set of conf
 | `mas_deployment_progression` | Enable deployment progression reporting | `true` |
 | `mas_usability_metrics` | Enable usability metrics reporting | `true` |
 | `run_sanity_test` | Run sanity tests after deployment | `false` |
-| `deployment_notifications.enabled` | Post "Deployment Started", "Deployment Completed" and "Deployment Failed" Slack messages from ArgoCD hook Jobs of the suite Application. The whole `deployment_notifications` block, and `notifications.slack_webhook_url`, are passed to the [`130-ibm-mas-suite`](../../instance-applications/130-ibm-mas-suite/README.md) chart, which documents the options | `false` |
+| `deployment_notifications.*` | Optional settings of the "Deployment Started" Slack message posted by the PreSync hook of the suite Application (`sre_slack_handle`, `users_configmap_name`, `console_url`, `argocd_url`, `timeout_seconds`, `run_as_user`). The hook is only rendered when `notifications.slack_channel_id` is set (which is also passed to the [`130-ibm-mas-suite`](../../instance-applications/130-ibm-mas-suite/README.md) chart as `slack_channel_id`), and it reads the webhook from `argocd-notifications-secret`. The chart documents the options | unset |
 
 ## ArgoCD Applications
 

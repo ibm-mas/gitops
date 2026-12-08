@@ -1,0 +1,322 @@
+{{- /*
+MASCORE-21755: post a "Deployment Started" Slack message from an ArgoCD PreSync hook.
+
+For every sync of the suite Application (suite.<cluster>.<instance>) one message is posted before the Suite resources are synced.
+The failed / recovered / healthy messages are NOT sent here: they come from the custom ArgoCD notifications of MASCORE-21757.
+The hook has its own NetworkPolicy, ServiceAccount, ClusterRole, ClusterRoleBinding and Job, named presync-deploy-notify-*.
+The Job NEVER fails the sync: every error path exits 0.
+
+Enabled by the same switch as the custom ArgoCD failure/recovered/success alerts (MASCORE-21757): notifications.slack_channel_id
+(passed by the instance root as slack_channel_id).
+
+The Slack incoming-webhook URL is never a plain value in git. It is the slack_webhook_url chart value (an AVP reference passed by the
+instance root from notifications.slack_webhook_url, the same way as for 510-550-ibm-mas-suite-app-config). When it is not set, the Job reads it at
+run time from the "slack-webhook-url" key of the "argocd-notifications-secret" Secret in the ArgoCD namespace, the same Secret the ArgoCD notifications controller uses.
+A Secret reference cannot cross namespaces, so the ClusterRole below allows "get" on that one Secret by name.
+
+"Deployed by" is the ArgoCD user that started the sync (operation.initiatedBy), read from the suite Application
+(suite.<cluster>.<instance>, which this hook runs on) and, if that sync was automated, from the instance root Application
+(instance.<cluster>.<instance>). An optional ConfigMap in the ArgoCD namespace (default name "deployment-notifications-users",
+key "users.json", e.g. {"jane@example.com": "U0123ABCD"}) maps that user to a Slack ID so the person is @-mentioned.
+*/}}
+{{- $dn := .Values.deployment_notifications | default dict }}
+{{- if and .Values.slack_channel_id .Values.application_admin_role }}
+
+{{- /*
+Use the build/bin/set-cli-image-digest.sh script to update this value across all charts.
+*/}}
+{{- $_cli_image_digest := "sha256:557ed289820a6919915b336ec034dc1d0c9613aa7f8b83667ee3a89ba22c8364" }}
+
+{{- $ns := printf "mas-%s-core" .Values.instance_id }}
+{{- $argo_ns := .Values.argo_namespace | default "openshift-gitops" }}
+{{- $app_name := printf "suite.%s.%s" .Values.cluster_id .Values.instance_id }}
+{{- $root_app_name := printf "instance.%s.%s" .Values.cluster_id .Values.instance_id }}
+{{- $ann := .Values.mas_annotations | default dict }}
+{{- $domain := .Values.mas_domain | default .Values.domain | default "" }}
+{{- $tenant := index $ann "mas.ibm.com/saasTenantId" | default .Values.instance_id }}
+{{- $console := $dn.console_url | default "" }}
+{{- if and (not $console) $domain }}
+{{- $console = printf "https://admin.%s" $domain }}
+{{- end }}
+{{- $users_cm := $dn.users_configmap_name | default "deployment-notifications-users" }}
+{{- $phases := list
+      (dict "prefix" "presync" "hook" "PreSync" "state" "Deployment Started" "color" "green") }}
+
+{{- range $phase := $phases }}
+{{- $sa_name := printf "%s-deploy-notify-sa" $phase.prefix }}
+{{- $cr_name := printf "%s-deploy-notify-cr-%s" $phase.prefix $.Values.instance_id }}
+{{- $crb_name := printf "%s-deploy-notify-crb-%s" $phase.prefix $.Values.instance_id }}
+{{- $np_name := printf "%s-deploy-notify-np" $phase.prefix }}
+{{- $job_name := printf "%s-deploy-notify-job" $phase.prefix }}
+{{- $secret_name := printf "%s-deploy-notify-secret" $phase.prefix }}
+
+---
+# Allow the Job pod to reach the K8S API and Slack
+kind: NetworkPolicy
+apiVersion: networking.k8s.io/v1
+metadata:
+  name: {{ $np_name }}
+  namespace: {{ $ns }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-100"
+    argocd.argoproj.io/hook: {{ $phase.hook }}
+    argocd.argoproj.io/hook-delete-policy: HookSucceeded,BeforeHookCreation
+{{- if $.Values.custom_labels }}
+  labels:
+{{ $.Values.custom_labels | toYaml | indent 4 }}
+{{- end }}
+spec:
+  podSelector:
+    matchLabels:
+      job-name: {{ $job_name }}
+  egress:
+    - {}
+  policyTypes:
+    - Egress
+
+---
+kind: ServiceAccount
+apiVersion: v1
+metadata:
+  name: {{ $sa_name }}
+  namespace: {{ $ns }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-100"
+    argocd.argoproj.io/hook: {{ $phase.hook }}
+    argocd.argoproj.io/hook-delete-policy: HookSucceeded,BeforeHookCreation
+{{- if $.Values.custom_labels }}
+  labels:
+{{ $.Values.custom_labels | toYaml | indent 4 }}
+{{- end }}
+{{- if $.Values.slack_webhook_url }}
+
+---
+# Slack webhook URL passed down as a chart value (notifications.slack_webhook_url, an AVP reference resolved at render time).
+# It only lives for the duration of the hook: the Secret is deleted when the Job succeeds.
+kind: Secret
+apiVersion: v1
+metadata:
+  name: {{ $secret_name }}
+  namespace: {{ $ns }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-100"
+    argocd.argoproj.io/hook: {{ $phase.hook }}
+    argocd.argoproj.io/hook-delete-policy: HookSucceeded,BeforeHookCreation
+{{- if $.Values.custom_labels }}
+  labels:
+{{ $.Values.custom_labels | toYaml | indent 4 }}
+{{- end }}
+type: Opaque
+stringData:
+  slack_webhook_url: {{ $.Values.slack_webhook_url | quote }}
+{{- end }}
+
+---
+# Read-only access to this instance's suite and root Applications, the user mapping ConfigMap, the ArgoCD route
+# and the Slack webhook Secret (only the "argocd-notifications-secret" Secret, by name).
+# These live in the ArgoCD namespace, so a ClusterRole limited by resourceNames is used (as in 08-predelete-wait-for-configs).
+kind: ClusterRole
+apiVersion: rbac.authorization.k8s.io/v1
+metadata:
+  name: {{ $cr_name }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-100"
+    argocd.argoproj.io/hook: {{ $phase.hook }}
+    argocd.argoproj.io/hook-delete-policy: HookSucceeded,BeforeHookCreation
+{{- if $.Values.custom_labels }}
+  labels:
+{{ $.Values.custom_labels | toYaml | indent 4 }}
+{{- end }}
+rules:
+  - apiGroups: ["argoproj.io"]
+    resources: ["applications"]
+    resourceNames: [{{ $app_name | quote }}, {{ $root_app_name | quote }}]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: [{{ $users_cm | quote }}]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: ["argocd-notifications-secret"]
+    verbs: ["get"]
+  - apiGroups: ["route.openshift.io"]
+    resources: ["routes"]
+    resourceNames: ["openshift-gitops-server"]
+    verbs: ["get"]
+
+---
+kind: ClusterRoleBinding
+apiVersion: rbac.authorization.k8s.io/v1
+metadata:
+  name: {{ $crb_name }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-99"
+    argocd.argoproj.io/hook: {{ $phase.hook }}
+    argocd.argoproj.io/hook-delete-policy: HookSucceeded,BeforeHookCreation
+{{- if $.Values.custom_labels }}
+  labels:
+{{ $.Values.custom_labels | toYaml | indent 4 }}
+{{- end }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $sa_name }}
+    namespace: {{ $ns }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $cr_name }}
+
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $job_name }}
+  namespace: {{ $ns }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-98"
+    argocd.argoproj.io/hook: {{ $phase.hook }}
+    argocd.argoproj.io/hook-delete-policy: HookSucceeded,BeforeHookCreation
+{{- if $.Values.custom_labels }}
+  labels:
+{{ $.Values.custom_labels | toYaml | indent 4 }}
+{{- end }}
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: {{ $dn.timeout_seconds | default 600 }}
+  template:
+{{- if $.Values.custom_labels }}
+    metadata:
+      labels:
+{{ $.Values.custom_labels | toYaml | indent 8 }}
+{{- end }}
+    spec:
+      serviceAccountName: {{ $sa_name }}
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+{{- if $dn.run_as_user }}
+        runAsUser: {{ $dn.run_as_user }}
+{{- end }}
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: notify
+          image: {{ $.Values.cli_image_repo | default "quay.io/ibmmas/cli" }}@{{ $_cli_image_digest }}
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            limits:
+              cpu: 200m
+              memory: 256Mi
+            requests:
+              cpu: 10m
+              memory: 32Mi
+          env:
+            - name: HOME
+              value: /tmp
+            - name: ARGO_NAMESPACE
+              value: {{ $argo_ns | quote }}
+            - name: APP_NAME
+              value: {{ $app_name | quote }}
+            - name: ROOT_APP_NAME
+              value: {{ $root_app_name | quote }}
+            - name: TENANT_NAME
+              value: {{ $tenant | quote }}
+            - name: INSTANCE_ID
+              value: {{ $.Values.instance_id | quote }}
+            - name: MAS_DOMAIN
+              value: {{ $domain | quote }}
+            - name: MAS_CHANNEL
+              value: {{ $.Values.mas_channel | default "" | quote }}
+            - name: CONSOLE_URL
+              value: {{ $console | quote }}
+            - name: ARGOCD_URL
+              value: {{ $dn.argocd_url | default "" | quote }}
+            - name: SRE_SLACK_HANDLE
+              value: {{ $dn.sre_slack_handle | default "" | quote }}
+            - name: USERS_CONFIGMAP
+              value: {{ $users_cm | quote }}
+            - name: STATE
+              value: {{ $phase.state | quote }}
+            - name: COLOR
+              value: {{ $phase.color | quote }}
+            - name: SLACK_WEBHOOK_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secret_name }}
+                  key: slack_webhook_url
+                  optional: true
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+          command:
+            - /bin/sh
+            - -c
+            - |
+              # Notification only: NEVER fail (and so never block) the sync.
+              trap 'exit 0' EXIT
+
+              # Slack webhook URL (never logged): the slack_webhook_url chart value (env var above), else the key the
+              # ArgoCD notifications controller uses (argocd-notifications-secret)
+              if [ -z "${SLACK_WEBHOOK_URL}" ]; then
+                SLACK_WEBHOOK_URL=$(oc get secret argocd-notifications-secret -n "${ARGO_NAMESPACE}" -o jsonpath='{.data.slack-webhook-url}' 2>/dev/null | base64 -d 2>/dev/null || true)
+              fi
+              export SLACK_WEBHOOK_URL
+              if [ -z "${SLACK_WEBHOOK_URL}" ]; then
+                echo "No Slack webhook found (chart value slack_webhook_url or key slack-webhook-url of argocd-notifications-secret); skipping notification"
+                exit 0
+              fi
+
+              # --- Details of the sync (read from the suite Application, then the instance root Application) ---
+              APP_JSON=$(oc get applications.argoproj.io "${APP_NAME}" -n "${ARGO_NAMESPACE}" -o json 2>/dev/null || echo '{}')
+              ROOT_JSON=$(oc get applications.argoproj.io "${ROOT_APP_NAME}" -n "${ARGO_NAMESPACE}" -o json 2>/dev/null || echo '{}')
+              # First non-automated initiator found: suite app first, then instance root
+              INITIATED_BY=$(printf '%s\n%s\n' "${APP_JSON}" "${ROOT_JSON}" | jq -rs '[.[] | (.operation.initiatedBy // .status.operationState.operation.initiatedBy // {}) | select((.automated // false) != true and (.username // "") != "") | .username] | first // empty' 2>/dev/null || true)
+
+              # --- Deployed by: the ArgoCD user that started the sync, mapped to a Slack ID if known ---
+              WHO=""
+              if [ -n "${INITIATED_BY}" ]; then
+                USERS_JSON=$(oc get configmap "${USERS_CONFIGMAP}" -n "${ARGO_NAMESPACE}" -o jsonpath='{.data.users\.json}' 2>/dev/null || true)
+                [ -z "${USERS_JSON}" ] && USERS_JSON='{}'
+                SLACK_ID=$(echo "${USERS_JSON}" | jq -r --arg u "${INITIATED_BY}" '.[$u] // empty' 2>/dev/null || true)
+                if [ -n "${SLACK_ID}" ]; then
+                  WHO="<@${SLACK_ID}>"
+                else
+                  WHO="${INITIATED_BY}"
+                fi
+              fi
+              # Automated sync (or no initiator recorded): fall back to the configured SRE handle
+              if [ -z "${WHO}" ] && [ -n "${SRE_SLACK_HANDLE}" ]; then
+                WHO="<@${SRE_SLACK_HANDLE}>"
+              fi
+              [ -z "${WHO}" ] && WHO="Automated sync (ArgoCD)"
+
+              ARGO_LINK="${ARGOCD_URL}"
+              if [ -z "${ARGO_LINK}" ]; then
+                ARGO_HOST=$(oc get route openshift-gitops-server -n "${ARGO_NAMESPACE}" -o jsonpath='{.spec.host}' 2>/dev/null || true)
+                [ -n "${ARGO_HOST}" ] && ARGO_LINK="https://${ARGO_HOST}"
+              fi
+
+              # Common Slack framework (MASCORE-21754, python-devops PR #559). Older CLI images do not have it.
+              if ! python3 -c 'from mas.devops.slack import SlackUtil; SlackUtil.postDeploymentUpdate' >/dev/null 2>&1; then
+                echo "WARNING: this CLI image has no 'mas-devops-notify-slack --action deployment-update' (python-devops PR #559); skipping notification"
+                exit 0
+              fi
+
+              echo "Posting '${STATE}' notification for tenant ${TENANT_NAME} (${INSTANCE_ID}) with mas-devops-notify-slack"
+              mas-devops-notify-slack --action deployment-update \
+                --instance-id "${INSTANCE_ID}" --domain "${MAS_DOMAIN:-n/a}" --deployed-by "${WHO}" \
+                --channel "${MAS_CHANNEL:-n/a}" --console-url "${CONSOLE_URL:-n/a}" --argocd-url "${ARGO_LINK:-n/a}" \
+                --state "${STATE}" --color "${COLOR}" \
+                && echo "Slack notification sent" || echo "WARNING: notification not delivered (not failing the sync)"
+              exit 0
+      volumes:
+        - name: tmp
+          emptyDir: {}
+{{- end }}
+{{- end }}

@@ -16,6 +16,7 @@ This chart installs the `ibm-mas` operator via an OLM Subscription and creates a
 | `ClusterIssuer` | IBM CIS cluster issuers | N/A (cluster-scoped) | When CIS integration is enabled | `application_admin_role` |
 | `OperatorGroup` | IBM MAS operator group | MAS core namespace | Always | `application_admin_role` |
 | `Secret` | Suite certificate and entitlement secrets | MAS core namespace | Always | `application_admin_role` |
+| `Secret` | Deployment notification (`presync-deploy-notify-secret`) Slack webhook, a PreSync hook deleted when the Job succeeds | MAS core namespace | When `slack_channel_id` and `slack_webhook_url` are set | `application_admin_role` |
 | `Subscription` | IBM MAS operator subscription | MAS core namespace | Always | `application_admin_role` |
 | `Suite` | MAS Suite CR | MAS core namespace | Always | `application_admin_role` |
 | `NetworkPolicy` | Post-sync, post-delete and deployment notification (`presync-deploy-notify-np`) job network policies | MAS core namespace | When associated jobs are enabled, or `slack_channel_id` is set | `application_admin_role` |
@@ -115,10 +116,11 @@ The Job posts the standard deployment update message of `SlackUtil.postDeploymen
 
 **Deployed by** is the ArgoCD user that started the sync (`operation.initiatedBy.username` of the `suite.<cluster>.<instance>` Application in the ArgoCD namespace, falling back to the `instance.<cluster>.<instance>` Application when the suite sync was automated). If the optional ConfigMap `deployment-notifications-users` in the ArgoCD namespace has a `users.json` key mapping that user to a Slack ID, the person is @-mentioned, otherwise the plain username is shown. For automated syncs (no user) the optional `sre_slack_handle` value is used, and if it is empty the message shows "Automated sync (ArgoCD)".
 
-The Slack incoming-webhook URL is never a plain value in git. The Job reads it at run time from the `slack-webhook-url` key of the `argocd-notifications-secret` Secret in the ArgoCD namespace, the same Secret the ArgoCD notifications controller uses (written by `cluster-applications/000-argocd-notifications` from `notifications.slack_webhook_url`). A Secret reference cannot cross namespaces, so the Job's ClusterRole allows `get` on that one Secret by name. If the key is missing the Job logs it and skips the notification.
+The Slack incoming-webhook URL is never a plain value in git. The instance root passes `notifications.slack_webhook_url` (an AVP reference) as `slack_webhook_url`, the same way as for `510-550-ibm-mas-suite-app-config`. The chart writes it to the PreSync Secret `presync-deploy-notify-secret`, which the Job reads as `SLACK_WEBHOOK_URL`. When `slack_webhook_url` is not set, the Job reads it at run time from the `slack-webhook-url` key of the `argocd-notifications-secret` Secret in the ArgoCD namespace, the same Secret the ArgoCD notifications controller uses (written by `cluster-applications/000-argocd-notifications` from `notifications.slack_webhook_url`). A Secret reference cannot cross namespaces, so the Job's ClusterRole allows `get` on that one Secret by name. If neither is available the Job logs it and skips the notification.
 
 ```yaml
 slack_channel_id: string
+slack_webhook_url: string (optional, secret reference)
 deployment_notifications:
   sre_slack_handle: string (optional)
   users_configmap_name: string (optional)
@@ -131,6 +133,7 @@ deployment_notifications:
 | Value Path | Description | Default |
 |------------|-------------|---------|
 | `slack_channel_id` | Enables the hook. Set by the instance root from `notifications.slack_channel_id` | unset (no hook) |
+| `slack_webhook_url` | Slack incoming-webhook URL (secret reference). Set by the instance root from `notifications.slack_webhook_url`. When unset the Job reads `argocd-notifications-secret` | unset |
 | `deployment_notifications.sre_slack_handle` | Optional Slack ID to @-mention as "Deployed by" for syncs that have no ArgoCD user (automated syncs) | `""` |
 | `deployment_notifications.users_configmap_name` | ConfigMap in the ArgoCD namespace mapping ArgoCD usernames to Slack IDs (key `users.json`) | `deployment-notifications-users` |
 | `deployment_notifications.console_url` | Console URL shown in the message | `https://admin.<mas_domain>` |

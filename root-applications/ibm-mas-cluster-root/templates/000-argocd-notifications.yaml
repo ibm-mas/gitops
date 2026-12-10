@@ -1,11 +1,11 @@
-{{- if and (.Values.cluster_admin_role) .Values.notifications .Values.notifications.slack_webhook_url }}
+{{- if and (.Values.cluster_admin_role) .Values.notifications (or .Values.notifications.slack_channel_id .Values.notifications.slack_webhook_url) }}
 ---
 # ArgoCD notification for "Deployment Started" of MAS applications.
 # Adds the Slack webhook service, the sync-running template and the on-sync-running trigger to the
 # default-notifications-configuration NotificationsConfiguration of the ArgoCD instance (the operator renders it into
 # argocd-notifications-cm). This targets the management cluster (where ArgoCD runs), not the target cluster in cluster.url.
-# The Slack Incoming Webhook URL is passed as an AVP reference (notifications.slack_webhook_url); the chart adds it as the
-# "slack-webhook-url" key of argocd-notifications-secret. No Slack channel ID is used.
+# The "slack-webhook-url" key must exist in the argocd-notifications-secret of that ArgoCD instance: either set
+# notifications.slack_webhook_url (an AVP reference) so the chart adds it, or create it by hand. No Slack channel ID is used for this message.
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
@@ -45,7 +45,9 @@ spec:
             {{- if .Values.cluster.domain }}
             console_url: "https://console-openshift-console.{{ .Values.cluster.domain }}"
             {{- end }}
+            {{- if .Values.notifications.slack_webhook_url }}
             slack_webhook_url: "{{ .Values.notifications.slack_webhook_url }}"
+            {{- end }}
         - name: ARGOCD_APP_NAME
           value: argocdnotificationsapp
         {{- if not (empty .Values.avp.secret) }}

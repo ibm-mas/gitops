@@ -87,7 +87,8 @@ mas.ibm.com/channel: {{ $suite.mas_channel | quote }}
 Annotations that make an Application send the "Deployment Started" Slack message when its sync starts.
 The message is defined by the on-sync-running trigger and sync-running template of the ArgoCD notifications
 configuration (cluster-applications/000-argocd-notifications) and is delivered through its "slack" webhook service,
-so only notifications.slack_webhook_url (passed by the cluster root, an AVP reference) needs to be set; the URL itself is not used in the Application.
+so the Application only needs notifications.slack_channel_id or notifications.slack_webhook_url to be set (the webhook itself is the
+slack-webhook-url key of argocd-notifications-secret, added by the cluster root from slack_webhook_url or created by hand); the URL is not used in the Application.
 The mas.ibm.com/domain and mas.ibm.com/channel annotations fill the Domain and Channel fields of the message.
 
 Arguments: a dict with "root" (the chart root context $) and "meta" (true to also set the domain and channel annotations;
@@ -95,7 +96,7 @@ false when the Application already gets them from ibm-mas-instance-root.custom-s
 */}}
 {{- define "ibm-mas-instance-root.deployment-started-notifications" -}}
 {{- $root := .root }}
-{{- if and $root.Values.notifications $root.Values.notifications.slack_webhook_url }}
+{{- if and $root.Values.notifications (or $root.Values.notifications.slack_webhook_url $root.Values.notifications.slack_channel_id) }}
 notifications.argoproj.io/subscribe.on-sync-running.slack: slack
 {{- if .meta }}
 {{- $suite := $root.Values.ibm_mas_suite | default dict }}

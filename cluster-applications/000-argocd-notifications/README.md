@@ -27,7 +27,7 @@ The controller forgets a trigger's "already sent" marker as soon as its conditio
 
 ## Message fields
 
-Each message shows Instance ID, Domain, Deployed by, Channel, Sync Status and Health Status, then the Repository, Revision, Console and ArgoCD lines. Console is the Argo CD page of the Application (`<argocdUrl>/applications/<app name>`) and ArgoCD is the Argo CD URL (`spec.context.argocdUrl`); both are left out when `argocd_url` is empty. Domain and Channel are per instance, so the instance root sets them as annotations on the subscribed Application (`mas.ibm.com/domain`, `mas.ibm.com/channel`) from `ibm_mas_suite.mas_domain`/`domain` and `ibm_mas_suite.mas_channel`, and the templates read them from `.app.metadata.annotations`. A missing Domain or Channel shows `n/a`.
+Each message shows Instance ID, Domain, Deployed by and Channel, then the Repository, Revision, Console and ArgoCD lines. Console is the Argo CD page of the Application (`<argocdUrl>/applications/<app name>`) and ArgoCD is the Argo CD URL (`spec.context.argocdUrl`); both are left out when `argocd_url` is empty. Deployed by is the Argo CD user who started the sync (`status.operationState.operation.initiatedBy.username`); for automated syncs, which have no user, it falls back to the author name of the synced commit (`.repo.GetCommitMetadata`, email stripped), which needs the notifications controller to reach the repo server. Domain and Channel are per instance, so the instance root sets them as annotations on the subscribed Application (`mas.ibm.com/domain`, `mas.ibm.com/channel`) from `ibm_mas_suite.mas_domain`/`domain` and `ibm_mas_suite.mas_channel`, and the templates read them from `.app.metadata.annotations`. A missing Domain or Channel shows `n/a`.
 
 ## Configuration
 

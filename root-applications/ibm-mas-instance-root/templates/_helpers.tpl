@@ -100,8 +100,9 @@ false when the Application already gets them from ibm-mas-instance-root.custom-s
 notifications.argoproj.io/subscribe.on-sync-running.slack: slack
 {{- if .meta }}
 {{- $suite := $root.Values.ibm_mas_suite | default dict }}
-{{- if $suite.mas_domain }}
-mas.ibm.com/domain: {{ $suite.mas_domain | quote }}
+{{- $domain := $suite.mas_domain | default $suite.domain | default "" }}
+{{- if $domain }}
+mas.ibm.com/domain: {{ $domain | quote }}
 {{- end }}
 {{- if $suite.mas_channel }}
 mas.ibm.com/channel: {{ $suite.mas_channel | quote }}

@@ -5,8 +5,8 @@
 #
 #   ./tests/render-messages.sh            validate all stages, print a summary
 #   ./tests/render-messages.sh -v         also print the rendered JSON
-#   ./tests/render-messages.sh -v -n      same, but with an app that has no labels / operationState and no argocdUrl/consoleUrl in the context
-#   ./tests/render-messages.sh -v -a      same, but the sync was automated (no username), so "Deployed by" falls back to the commit author
+#   ./tests/render-messages.sh -v -n      same, but with an app that has no labels / annotations / operationState and no argocdUrl in the context
+#   ./tests/render-messages.sh -v -a      same, but the sync was automated (no username), so "Deployed by" shows "automated"
 #
 # Requires: helm, python3 with PyYAML.
 set -euo pipefail
@@ -29,21 +29,15 @@ app = {
                "annotations": {"mas.ibm.com/domain": "acme-pr1.apps.example.com", "mas.ibm.com/channel": "9.2.x-dev"}},
   "spec": {"project": "apps", "destination": {"namespace": "mas-acme-pr1-manage"}, "source": {"repoURL": "https://github.com/example/gitops.git"}},
   "status": {
-    "sync": {"status": "OutOfSync", "revision": "0123abc"},
-    "health": {"status": "Degraded"},
-    "operationState": {"phase": "Failed", "operation": {"initiatedBy": {"username": "gaurav"}}},
-    "conditions": [{"type": "SyncError", "message": "one or more objects failed to apply"},
-                   {"type": "ComparisonError", "message": "rpc error: \"quoted\" text"}],
+    "operationState": {"phase": "Running", "operation": {"initiatedBy": {"username": "gaurav"}}},
   },
 }
 if auto:
     app["status"]["operationState"]["operation"]["initiatedBy"] = {"automated": True}
 if bare:
     app["metadata"]["labels"] = {}; app["metadata"].pop("annotations")
-    app["status"].pop("operationState"); app["status"]["conditions"] = []
-# ArgoCD provides .repo.GetCommitMetadata (a function); helm cannot, so it is mocked with a plain value below
-values = {"app": app, "context": {} if bare else {"argocdUrl": "https://argocd.example.com"},
-          "repo": {"commit": {"Author": "Jane Doe <jane.doe@example.com>"}}}
+    app["status"].pop("operationState")
+values = {"app": app, "context": {} if bare else {"argocdUrl": "https://argocd.example.com"}}
 yaml.safe_dump(values, open(f"{work}/values.yaml", "w"))
 
 for f in sorted(glob.glob(f"{chart}/files/stages/*.yaml")):
@@ -51,7 +45,6 @@ for f in sorted(glob.glob(f"{chart}/files/stages/*.yaml")):
     body = yaml.safe_load(open(f))["template"]
     body = yaml.safe_load(body)["webhook"]["slack"]["body"]
     # helm exposes values under .Values; wrap so the template can use .app / .context like ArgoCD does
-    body = re.sub(r"\(call \$\.repo\.GetCommitMetadata [^)]*\)", "$.Values.repo.commit", body)
     open(f"{work}/templates/{stage}.yaml", "w").write("{{- with .Values }}" + body + "{{- end }}")
 EOF
 

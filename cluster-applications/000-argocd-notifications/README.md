@@ -62,7 +62,7 @@ The Secret is applied with `ServerSideApply` and `Prune=false,Delete=false`, so 
 ### Prerequisites
 
 - The notifications controller is enabled on the ArgoCD instance.
-- The `argocd-notifications-secret` Secret of that instance contains the key `slack-webhook-url` with the Slack Incoming Webhook URL. Either set `slack_webhook_url` (see below) so this chart adds the key from a secret reference, or create the key by hand. The plain URL is never stored in git.
+- The `argocd-notifications-secret` Secret of that instance contains the key `slack-webhook-url` with the Slack Incoming Webhook URL. Either set `slack_webhook_url` (see above) so this chart adds the key from a secret reference, or create the key by hand. The plain URL is never stored in git.
 - The OpenShift GitOps operator manages the notifications ConfigMap through a `NotificationsConfiguration` named `default-notifications-configuration` in the ArgoCD namespace (its `spec` holds the operator's default templates and triggers). The resource must exist, which it does when `spec.notifications.enabled` is `true` on the ArgoCD instance.
 - The Application is created with `ServerSideApply=true`, and the `NotificationsConfiguration` is annotated `Prune=false,Delete=false`, so only the entries owned by this chart are managed and the operator's defaults and any other notification configuration are left untouched.
 

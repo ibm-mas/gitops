@@ -69,8 +69,9 @@ Arguments: the chart root context ($)
 {{- if and .Values.notifications .Values.notifications.slack_webhook_configured }}
 notifications.argoproj.io/subscribe.on-sync-running.slack: slack
 {{- $suite := .Values.ibm_mas_suite | default dict }}
-{{- if $suite.mas_domain }}
-mas.ibm.com/domain: {{ $suite.mas_domain | quote }}
+{{- $domain := $suite.mas_domain | default $suite.domain | default "" }}
+{{- if $domain }}
+mas.ibm.com/domain: {{ $domain | quote }}
 {{- end }}
 {{- if $suite.mas_channel }}
 mas.ibm.com/channel: {{ $suite.mas_channel | quote }}

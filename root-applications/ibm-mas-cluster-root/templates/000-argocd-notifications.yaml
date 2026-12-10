@@ -1,0 +1,64 @@
+{{- if and (.Values.cluster_admin_role) .Values.notifications .Values.notifications.slack_webhook_url }}
+---
+# ArgoCD notification for "Deployment Started" of MAS applications.
+# Adds the Slack webhook service, the sync-running template and the on-sync-running trigger to the
+# default-notifications-configuration NotificationsConfiguration of the ArgoCD instance (the operator renders it into
+# argocd-notifications-cm). This targets the management cluster (where ArgoCD runs), not the target cluster in cluster.url.
+# The Slack Incoming Webhook URL is passed as an AVP reference (notifications.slack_webhook_url); the chart adds it as the
+# "slack-webhook-url" key of argocd-notifications-secret. No Slack channel ID is used.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: argocd-notifications.{{ .Values.cluster.id }}
+  namespace: {{ .Values.argo.namespace }}
+  labels:
+    environment: '{{ .Values.account.id }}'
+    region: '{{ .Values.region.id }}'
+    cluster: '{{ .Values.cluster.id }}'
+    {{- if .Values.argo.instance }}
+    argocd.argoproj.io/instance: '{{ .Values.argo.instance }}'
+    {{- end }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "000"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: "{{ .Values.argo.projects.apps }}"
+  destination:
+    server: 'https://kubernetes.default.svc'
+    namespace: {{ .Values.argo.namespace }}
+  source:
+    repoURL: "{{ .Values.source.repo_url }}"
+    path: cluster-applications/000-argocd-notifications
+    targetRevision: "{{ .Values.source.revision }}"
+    plugin:
+      name: {{ .Values.avp.name }}
+      env:
+        - name: {{ .Values.avp.values_varname }}
+          value: |
+            argo_namespace: "{{ .Values.argo.namespace }}"
+            {{- if .Values.notifications.argocd_url }}
+            argocd_url: "{{ .Values.notifications.argocd_url }}"
+            {{- else if .Values.cluster.domain }}
+            argocd_url: "https://openshift-gitops-server-{{ .Values.argo.namespace }}.{{ .Values.cluster.domain }}"
+            {{- end }}
+            {{- if .Values.cluster.domain }}
+            console_url: "https://console-openshift-console.{{ .Values.cluster.domain }}"
+            {{- end }}
+            slack_webhook_url: "{{ .Values.notifications.slack_webhook_url }}"
+        - name: ARGOCD_APP_NAME
+          value: argocdnotificationsapp
+        {{- if not (empty .Values.avp.secret) }}
+        - name: AVP_SECRET
+          value: {{ .Values.avp.secret }}
+        {{- end }}
+  syncPolicy:
+    automated:
+      selfHeal: true
+    retry:
+      limit: 20
+    syncOptions:
+      - CreateNamespace=false
+      - ServerSideApply=true
+      - RespectIgnoreDifferences=true
+{{- end }}

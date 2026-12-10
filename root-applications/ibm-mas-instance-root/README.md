@@ -152,6 +152,7 @@ The following parameters are passed from the parent Cluster Root ApplicationSet 
 | `devops.mongo_uri` | DevOps MongoDB URI | Passed from cluster root |
 | `devops.build_number` | DevOps build number | Passed from cluster root |
 | `notifications.slack_channel_id` | Slack channel for notifications | Passed from cluster root |
+| `notifications.slack_webhook_url` | When this or `notifications.slack_channel_id` is set, the db2u, suite and manage Applications subscribe to the `on-sync-running` "Deployment Started" Slack notification (`slack` webhook service). The URL itself is not used here; the webhook is the `slack-webhook-url` key of `argocd-notifications-secret` | Passed from cluster root |
 | `mas_catalog_version` | MAS catalog version | Passed from cluster root |
 | `application_admin_service_account.name` | Application admin service account name | Passed from cluster root |
 | `application_admin_service_account.namespace` | Application admin service account namespace | Passed from cluster root |

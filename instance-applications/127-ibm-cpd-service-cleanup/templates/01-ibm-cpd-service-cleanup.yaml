@@ -150,9 +150,9 @@ spec:
               inst_ns=${CPD_INSTANCE_NAMESPACE}
 
               # Leaf CRs first, then ws and the core CRs they depend on.
+              # spss is not in this list, see strip_only_kinds below.
               service_kinds="notebookruntimes.ws.cpd.ibm.com
               caservices.ca.cpd.ibm.com
-              spss.spssmodeler.cpd.ibm.com
               wmlbases.wml.cpd.ibm.com
               analyticsengines.ae.cpd.ibm.com
               ws.ws.cpd.ibm.com
@@ -160,19 +160,39 @@ spec:
               ccs.ccs.cpd.ibm.com
               canvasbase.canvasbase.cpd.ibm.com"
 
+              # SPSS is only stripped of its finalizer, never deleted here. The spss Application has selfHeal on and is
+              # deleted after this hook, so a deleted Spss CR is recreated by ArgoCD with a fresh finalizer. The SPSS
+              # operator runs a long playbook (it waits for WS to be completed) and does not process the deletion of
+              # that new CR, so the spss Application got stuck until the finalizer was removed by hand. Without the
+              # finalizer the CR is removed as soon as the spss Application is deleted.
+              strip_only_kinds="spss.spssmodeler.cpd.ibm.com"
+
+              strip_only() {
+                for kind in $strip_only_kinds; do
+                  for name in $(oc get $kind -n $inst_ns -o name 2>/dev/null); do
+                    oc patch $name -n $inst_ns --type=merge -p '{"metadata":{"finalizers":null}}' >/dev/null || echo "$name: finalizer removal failed"
+                  done
+                done
+              }
+
               remaining() {
                 for kind in $service_kinds; do
                   oc get $kind -n $inst_ns -o name 2>/dev/null
                 done
               }
 
+              echo "Removing finalizers of $strip_only_kinds in $inst_ns"
+              strip_only
+
               echo "Deleting CPD service CRs in $inst_ns"
               for kind in $service_kinds; do
                 oc delete $kind --all -n $inst_ns --ignore-not-found=true --wait=false || echo "$kind: delete failed"
               done
 
-              # Give the operators a chance to remove the CRs gracefully.
+              # Give the operators a chance to remove the CRs gracefully. The operator can add the SPSS finalizer
+              # back while it reconciles, so strip it again on every pass.
               for i in $(seq 1 12); do
+                strip_only
                 [ -z "$(remaining)" ] && break
                 echo "Waiting for service CRs to be removed ($i/12)"
                 sleep 10
@@ -184,5 +204,7 @@ spec:
                 echo "$name still present in $inst_ns, removing finalizers"
                 oc patch $name -n $inst_ns --type=merge -p '{"metadata":{"finalizers":null}}' || echo "$name: finalizer removal failed"
               done
+
+              strip_only
 
               echo "Remaining service CRs: $(remaining | wc -l)"

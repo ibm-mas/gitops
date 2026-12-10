@@ -152,6 +152,7 @@ The following parameters are passed from the parent Cluster Root ApplicationSet 
 | `devops.mongo_uri` | DevOps MongoDB URI | Passed from cluster root |
 | `devops.build_number` | DevOps build number | Passed from cluster root |
 | `notifications.slack_channel_id` | Slack channel for notifications. When set, the Maximo Manage application (the `manage` install and its workspace config) also subscribes to the `on-custom-status`, `on-custom-status-recovered` and `on-custom-status-success` triggers (failure -> recovered -> success) via the `slack` service, and gets the annotations `mas.ibm.com/domain` (`ibm_mas_suite.mas_domain`/`domain`) and `mas.ibm.com/channel` (`ibm_mas_suite.mas_channel`) that the messages show. These triggers and templates must exist in the ArgoCD instance's notifications configuration (`argocd-notifications-cm`, rendered by the operator from its `NotificationsConfiguration`). | Passed from cluster root |
+| `notifications.slack_webhook_url` | When set, the db2u, suite and manage Applications subscribe to the `on-sync-running` "Deployment Started" Slack notification (`slack` webhook service) and get the `mas.ibm.com/domain` and `mas.ibm.com/channel` annotations the message shows. The URL itself is not used by the instance root | Passed from cluster root |
 | `mas_catalog_version` | MAS catalog version | Passed from cluster root |
 | `application_admin_service_account.name` | Application admin service account name | Passed from cluster root |
 | `application_admin_service_account.namespace` | Application admin service account namespace | Passed from cluster root |
@@ -199,7 +200,6 @@ Each MAS component (SLS, Suite, Db2, CP4D, applications) has its own set of conf
 | `mas_deployment_progression` | Enable deployment progression reporting | `true` |
 | `mas_usability_metrics` | Enable usability metrics reporting | `true` |
 | `run_sanity_test` | Run sanity tests after deployment | `false` |
-| `deployment_notifications.*` | Optional settings of the "Deployment Started" Slack message posted by the PreSync hook of the suite Application (`sre_slack_handle`, `users_configmap_name`, `console_url`, `argocd_url`, `timeout_seconds`, `run_as_user`). The hook is only rendered when `notifications.slack_channel_id` is set (which is also passed to the [`130-ibm-mas-suite`](../../instance-applications/130-ibm-mas-suite/README.md) chart as `slack_channel_id`), and it reads the webhook from `argocd-notifications-secret`. The chart documents the options | unset |
 
 ## ArgoCD Applications
 

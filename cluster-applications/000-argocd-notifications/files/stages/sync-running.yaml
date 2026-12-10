@@ -1,0 +1,47 @@
+# Stage "sync-running": rendered as ConfigMap keys template.sync-running and trigger.on-sync-running
+# Sends the "Deployment Started" Slack message through the "slack" webhook service (files/service.webhook.slack.yaml)
+# when an Application that subscribes with notifications.argoproj.io/subscribe.on-sync-running.slack starts a sync.
+# The message has the same layout as the one posted by "mas-devops-notify-slack --action deployment-update" (python-devops):
+# title, fields (Instance ID, Domain, Deployed by, Channel) and a Console / ArgoCD links section.
+template: |
+  webhook:
+    slack:
+      method: POST
+      body: |
+        {
+          "attachments": [
+            {
+              "color": "#2EB67D",
+              "fallback": "Deployment update for tenant “{{index .app.metadata.labels "instance"}}”: Deployment Started",
+              "blocks": [
+                {
+                  "type": "section",
+                  "text": {
+                    "type": "mrkdwn",
+                    "text": "*Deployment update for tenant “{{index .app.metadata.labels "instance"}}”: Deployment Started*"
+                  }
+                },
+                {
+                  "type": "section",
+                  "fields": [
+                    {"type": "mrkdwn", "text": "*Instance ID:* {{index .app.metadata.labels "instance"}}"},
+                    {"type": "mrkdwn", "text": "*Domain:* {{with .app.metadata.annotations}}{{with index . "mas.ibm.com/domain"}}{{.}}{{else}}n/a{{end}}{{else}}n/a{{end}}"},
+                    {"type": "mrkdwn", "text": "*Deployed by:* {{with .app.status.operationState}}{{with .operation}}{{with .initiatedBy}}{{if .username}}{{.username}}{{else}}automated{{end}}{{end}}{{end}}{{end}}"},
+                    {"type": "mrkdwn", "text": "*Channel:* {{with .app.metadata.annotations}}{{with index . "mas.ibm.com/channel"}}{{.}}{{else}}n/a{{end}}{{else}}n/a{{end}}"}
+                  ]
+                },
+                {
+                  "type": "section",
+                  "text": {
+                    "type": "mrkdwn",
+                    "text": "*Console:* {{with .app.metadata.annotations}}{{with index . "mas.ibm.com/domain"}}<https://admin.{{.}}>{{else}}n/a{{end}}{{else}}n/a{{end}}\n\n*ArgoCD:* {{if .context.argocdUrl}}<{{.context.argocdUrl}}/applications/{{.app.metadata.name}}>{{else}}n/a{{end}}"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+trigger: |
+  - when: app.status.operationState != nil and app.status.operationState.phase in ['Running']
+    oncePer: app.status.operationState.startedAt
+    send: [sync-running]

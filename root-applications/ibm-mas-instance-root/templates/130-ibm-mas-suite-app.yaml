@@ -20,6 +20,7 @@ metadata:
     instance: '{{ .Values.instance.id }}'
   annotations:
     argocd.argoproj.io/sync-wave: "130"
+    {{- include "ibm-mas-instance-root.deployment-started-notifications" (dict "root" $ "meta" true) | nindent 4 }}
     {{- if and .Values.notifications .Values.notifications.slack_channel_id }}
     notifications.argoproj.io/subscribe.on-sync-failed.workspace1: {{ .Values.notifications.slack_channel_id }}
     notifications.argoproj.io/subscribe.on-sync-succeeded.workspace1: {{ .Values.notifications.slack_channel_id }}
@@ -102,14 +103,6 @@ spec:
 
             {{- if .Values.custom_labels }}
             custom_labels: {{ .Values.custom_labels | toYaml | nindent 14 }}
-            {{- end }}
-
-            {{- /* MASCORE-21755: the "Deployment Started" PreSync hook is only rendered when this is set. Only passed then, so the suite chart's Job name hashes do not change for everybody else */}}
-            {{- if and .Values.notifications .Values.notifications.slack_channel_id }}
-            slack_channel_id: "{{ .Values.notifications.slack_channel_id }}"
-            {{- if .Values.deployment_notifications }}
-            deployment_notifications: {{ .Values.deployment_notifications | toYaml | nindent 14 }}
-            {{- end }}
             {{- end }}
 
             {{- if and (eq .Values.ibm_mas_suite.dns_provider "cis") (not (.Values.ibm_mas_suite.mas_manual_cert_mgmt )) }}

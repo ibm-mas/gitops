@@ -1,6 +1,7 @@
-{{- if and (.Values.cluster_admin_role) .Values.notifications .Values.notifications.slack_channel_id }}
+{{- if and (.Values.cluster_admin_role) .Values.notifications (or .Values.notifications.slack_channel_id .Values.notifications.slack_webhook_url) }}
 ---
-# Custom ArgoCD notifications (failure -> recovered -> success) for MAS applications.
+# ArgoCD notifications for MAS applications: custom failure -> recovered -> success alerts (when notifications.slack_channel_id is set)
+# and the "Deployment Started" message (when notifications.slack_webhook_url is set).
 # Adds the Slack service, templates and triggers to the default-notifications-configuration
 # NotificationsConfiguration of the ArgoCD instance (the operator renders it into argocd-notifications-cm).
 # This targets the management cluster (where ArgoCD runs), not the target cluster in cluster.url.
@@ -20,8 +21,10 @@ metadata:
     {{- end }}
   annotations:
     argocd.argoproj.io/sync-wave: "000"
+    {{- if .Values.notifications.slack_channel_id }}
     notifications.argoproj.io/subscribe.on-sync-failed.workspace1: {{ .Values.notifications.slack_channel_id }}
     notifications.argoproj.io/subscribe.on-sync-succeeded.workspace1: {{ .Values.notifications.slack_channel_id }}
+    {{- end }}
   finalizers:
     - resources-finalizer.argocd.argoproj.io
 spec:

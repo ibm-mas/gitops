@@ -7,21 +7,22 @@
 #   ./tests/render-messages.sh -v         also print the rendered JSON
 #   ./tests/render-messages.sh -v -n      same, but with an app that has no labels / annotations / operationState and no argocdUrl in the context
 #   ./tests/render-messages.sh -v -a      same, but the sync was automated (no username), so "Deployed by" shows "automated"
+#   ./tests/render-messages.sh -v -e      same, but no initiator was recorded (e.g. argocd --core), so "Deployed by" shows "n/a"
 #
 # Requires: helm, python3 with PyYAML.
 set -euo pipefail
 
 CHART_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-VERBOSE=0; BARE=0; AUTO=0
-for a in "$@"; do case $a in -v) VERBOSE=1 ;; -n) BARE=1 ;; -a) AUTO=1 ;; esac; done
+VERBOSE=0; BARE=0; AUTO=0; EMPTY=0
+for a in "$@"; do case $a in -v) VERBOSE=1 ;; -n) BARE=1 ;; -a) AUTO=1 ;; -e) EMPTY=1 ;; esac; done
 
 WORK=$(mktemp -d); trap 'rm -rf "$WORK"' EXIT
 mkdir -p "$WORK/templates"
 printf 'apiVersion: v2\nname: render-test\nversion: 0.0.1\n' > "$WORK/Chart.yaml"
 
-python3 - "$CHART_DIR" "$WORK" "$BARE" "$AUTO" <<'EOF'
+python3 - "$CHART_DIR" "$WORK" "$BARE" "$AUTO" "$EMPTY" <<'EOF'
 import sys, glob, os, json, re, yaml
-chart, work, bare, auto = sys.argv[1], sys.argv[2], sys.argv[3] == "1", sys.argv[4] == "1"
+chart, work, bare, auto, empty = sys.argv[1], sys.argv[2], sys.argv[3] == "1", sys.argv[4] == "1", sys.argv[5] == "1"
 
 app = {
   "metadata": {"name": "manage.fyre-dev.acme-pr1",
@@ -34,6 +35,8 @@ app = {
 }
 if auto:
     app["status"]["operationState"]["operation"]["initiatedBy"] = {"automated": True}
+if empty:
+    app["status"]["operationState"]["operation"]["initiatedBy"] = {}
 if bare:
     app["metadata"]["labels"] = {}; app["metadata"].pop("annotations")
     app["status"].pop("operationState")

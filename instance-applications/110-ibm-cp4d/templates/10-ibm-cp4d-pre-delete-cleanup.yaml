@@ -446,13 +446,13 @@ spec:
               oc delete clusterrolebinding ${ADMIN_CRB_NAME} --ignore-not-found=true || echo "clusterrolebinding ${ADMIN_CRB_NAME}: delete failed"
 
               # Never delete a system namespace, even if the values are misconfigured.
-              # Fails (return 1) if the namespace still exists afterwards. A namespace left behind keeps stale
-              # secrets, PVCs and certificates that break the next install (EDB TLS errors, Redis/RabbitMQ
-              # permission errors), so the Job must not report success in that case. The Job is retried, and the
-              # namespace status conditions printed here name the resources that are blocking the deletion.
+              # The namespace is deleted without waiting, then polled for up to 10 minutes. While it terminates, the
+              # service operators can still re-add finalizers or recreate CRs, so the service CRs are swept on every
+              # pass. A namespace left behind keeps stale secrets, PVCs and certificates that break the next install
+              # (EDB TLS errors, Redis/RabbitMQ permission errors), so this fails (return 1) if it still exists at the
+              # end. The Job is then retried, and the namespace conditions printed here name what is blocking it.
               delete_namespace() {
                 n=$1
-                wait=$2
                 case "$n" in
                   ""|default|kube-*|openshift|openshift-*)
                     echo "Refusing to delete protected namespace '$n'"
@@ -460,13 +460,21 @@ spec:
                     ;;
                 esac
                 echo "Deleting namespace $n"
-                oc delete namespace $n --ignore-not-found=true --wait=$wait --timeout=300s || echo "namespace $n: delete did not finish in time"
-                if oc get namespace $n >/dev/null 2>&1; then
-                  echo "namespace $n still exists, blocked by:"
-                  oc get namespace $n -o jsonpath='{range .status.conditions[*]}{.type}: {.message}{"\n"}{end}' 2>/dev/null
-                  return 1
-                fi
-                return 0
+                oc delete namespace $n --ignore-not-found=true --wait=false || echo "namespace $n: delete request failed"
+                for i in $(seq 1 30); do
+                  oc get namespace $n >/dev/null 2>&1 || { echo "namespace $n deleted"; return 0; }
+                  if [[ "$n" == "$inst_ns" ]]; then
+                    for kind in $service_kinds; do
+                      oc delete $kind --all -n $n --ignore-not-found=true --wait=false >/dev/null 2>&1 || true
+                      strip_finalizers $kind $n
+                    done
+                  fi
+                  echo "Waiting for namespace $n to be deleted ($i/30)"
+                  sleep 20
+                done
+                echo "namespace $n still exists, blocked by:"
+                oc get namespace $n -o jsonpath='{range .status.conditions[*]}{.type}: {.message}{"\n"}{end}' 2>/dev/null
+                return 1
               }
 
               # A service operator can re-add a finalizer, or recreate a CR, after its kind was handled above
@@ -482,6 +490,6 @@ spec:
               echo "Remaining ZenExtensions: $remaining"
 
               rc=0
-              delete_namespace $inst_ns true || rc=1
-              delete_namespace $ops_ns true || rc=1
+              delete_namespace $inst_ns || rc=1
+              delete_namespace $ops_ns || rc=1
               exit $rc

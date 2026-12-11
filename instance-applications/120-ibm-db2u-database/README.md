@@ -31,6 +31,7 @@ Contains a job that runs last (`05-postsync-setup-db2_Job.yaml`). This registers
 | `Service` | Db2 services, including HADR services | DB2 application namespace | Always | `application_admin_role` |
 | `Service` | Private NLB service | DB2 application namespace | When `private_nlb.enabled` is true | `application_admin_role` |
 | `Secret` | Post-sync DB2 generated secret | DB2 application namespace | Always | `application_admin_role` |
+| `Secret` | Customer certificate secret (`db2u-manual-certificate-<instance>`) | DB2 application namespace | When `db2_manual_cert.enabled` is true | `application_admin_role` |
 | `NetworkPolicy` | HADR network policy | DB2 application namespace | When HADR is enabled | `application_admin_role` |
 | `Job` | Pre/post-sync DB2 setup jobs | DB2 application namespace | Always | `application_admin_role` |
 | `Job` | DB2 audit policy setup job | DB2 application namespace | When `mas_application_id` is `manage`, `facilities`, `monitor`, or `iot` | `application_admin_role` |
@@ -141,6 +142,16 @@ private_nlb:
   enabled: boolean         # default: false
   subnet_ids: list(string) # required when enabled: true
   port: number             # default: 50001
+
+# Custom Route Hostname (optional)
+db2_route_hostname: string
+
+# Customer-supplied certificate (optional)
+db2_manual_cert:
+  enabled: boolean      # default: false
+  tls_crt: string       # required when enabled: base64 PEM cert (secret reference)
+  tls_key: string       # required when enabled: base64 PEM private key (secret reference)
+  ca_crt: string        # required when enabled: base64 PEM CA cert/chain (secret reference)
 ```
 
 **Note**: Values marked with "(secret reference)" should use the format `<path:secrets/path:key>` to reference secrets stored in the Secrets Vault.
@@ -257,6 +268,92 @@ can remove the dedicated NLB.
 The VPC Endpoint Service lifecycle is managed separately from this
 chart.
 
+## PrivateLink Route Hostname and Customer Certificates
+
+This chart supports customer-facing hostnames and customer-managed TLS certificates for Db2 instances accessed through AWS PrivateLink.
+
+By default:
+- The Db2 Route hostname is generated automatically from the cluster domain.
+- Db2 uses a cert-manager generated certificate (`db2u-certificate-<instance>`).
+
+When configured, a customer may:
+- Override the Route hostname using `db2_route_hostname`.
+- Supply a customer-managed TLS certificate using `db2_manual_cert`.
+
+### Custom Route Hostname
+
+```yaml
+db2_route_hostname: db2-manage.company.example.com
+```
+
+When specified:
+- `Route.spec.host` uses the configured hostname.
+- The hostname is added to the cert-manager certificate SAN list when using the default certificate workflow.
+- Existing Route behavior is unchanged when the value is not set.
+
+### Customer-Managed Certificates
+
+```yaml
+db2_manual_cert:
+  enabled: true
+  tls_crt: "<path:secrets/path:db2_tls_crt>"
+  tls_key: "<path:secrets/path:db2_tls_key>"
+  ca_crt: "<path:secrets/path:db2_ca_crt>"
+```
+
+Certificate and key material is sensitive. Store it in Secrets Manager and reference it with `<path:secrets/path:key>` through the GitOps secret resolution. Never commit it in plain text. When `enabled: true`, `tls_crt`, `tls_key` and `ca_crt` are all required, and rendering fails if any is missing.
+
+When `enabled: true`:
+- A Secret named `db2u-manual-certificate-<instance>` is created.
+- `Db2uInstance.spec.environment.ssl.secretName` references the customer certificate Secret.
+- Db2 presents the customer certificate during TLS handshakes.
+
+When disabled, the existing cert-manager issued certificate remains in use.
+
+### PEM Requirements
+
+Customer certificates must be PEM encoded. The values are supplied base64-encoded in the YAML fragment written by `create_db2_manual_cert()`.
+
+| Field | Required | Description |
+|---|---|---|
+| `tls_crt` | Yes | PEM certificate or chain, ordered leaf first, CA last |
+| `tls_key` | Yes | PEM private key |
+| `ca_crt` | Yes (when enabled) | PEM CA certificate or chain |
+
+### Customer Certificate Ingestion
+
+- When `db2_manual_cert` is enabled, Helm rendering fails if `tls_crt`, `tls_key` or `ca_crt` is missing.
+- The SANs must cover:
+  - `db2_route_hostname`
+  - `c-<db2_instance>-db2u-engn-svc.<namespace>.svc`
+  - `*.c-<db2_instance>-db2u-engn-svc.<namespace>.svc`
+
+### PrivateLink Access Pattern
+
+Two TLS connection paths exist when PrivateLink is in use:
+
+**MAS Internal Connection** — MAS connects directly using the Db2 engine service:
+```
+c-<db2_instance>-db2u-engn-svc.<namespace>.svc
+```
+This connection bypasses the OpenShift Router and does not use the Route hostname, but still requires MAS to trust the certificate presented by Db2.
+
+**Customer PrivateLink Connection** — External clients connect via:
+```
+Customer DNS -> AWS PrivateLink -> OpenShift Route (TLS passthrough) -> Db2
+```
+The Route performs hostname-based routing using SNI while TLS terminates directly on the Db2 engine. Because of this, the Route hostname must match the hostname used by the client.
+
+### Certificate Renewal
+
+Certificate renewal is customer-managed. To rotate certificates:
+
+1. Update the certificate material.
+2. Update the GitOps configuration.
+3. Allow ArgoCD to synchronize the changes.
+
+This chart does not perform automatic certificate renewal.
+
 ## DB2 Audit Policy
 
 ### When It Is Applied
@@ -326,6 +423,18 @@ mas_application_id: manage
 cluster_domain: "<path:secrets/path:cluster_domain>"
 ```
 
+### PrivateLink with Customer Certificate
+
+```yaml
+db2_route_hostname: db2-manage.company.example.com
+
+db2_manual_cert:
+  enabled: true
+  tls_crt: "<path:secrets/path:db2_tls_crt>"
+  tls_key: "<path:secrets/path:db2_tls_key>"
+  ca_crt: "<path:secrets/path:db2_ca_crt>"
+```
+
 ### With backup and audit log upload enabled
 
 ```yaml
@@ -352,3 +461,4 @@ cluster_domain: "<path:secrets/path:cluster_domain>"
 
 - [Instance Base Values Reference](../../docs/reference/instance-base-values.md)
 - [IBM Db2u Operator Documentation](https://www.ibm.com/docs/en/db2/11.5)
+

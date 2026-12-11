@@ -31,7 +31,7 @@ Contains a job that runs last (`05-postsync-setup-db2_Job.yaml`). This registers
 | `Service` | Db2 services, including HADR services | DB2 application namespace | Always | `application_admin_role` |
 | `Service` | Private NLB service | DB2 application namespace | When `private_nlb.enabled` is true | `application_admin_role` |
 | `Secret` | Post-sync DB2 generated secret | DB2 application namespace | Always | `application_admin_role` |
-| `Secret` | Customer certificate secret (`db2u-manual-certificate-<instance>`) | DB2 application namespace | When `db2_manual_cert.enabled` is true and `tls_crt` and `tls_key` are set | `application_admin_role` |
+| `Secret` | Customer certificate secret (`db2u-manual-certificate-<instance>`) | DB2 application namespace | When `db2_manual_cert.enabled` is true | `application_admin_role` |
 | `NetworkPolicy` | HADR network policy | DB2 application namespace | When HADR is enabled | `application_admin_role` |
 | `Job` | Pre/post-sync DB2 setup jobs | DB2 application namespace | Always | `application_admin_role` |
 | `Job` | DB2 audit policy setup job | DB2 application namespace | When `mas_application_id` is `manage`, `facilities`, `monitor`, or `iot` | `application_admin_role` |
@@ -149,9 +149,9 @@ db2_route_hostname: string
 # Customer-supplied certificate (optional)
 db2_manual_cert:
   enabled: boolean      # default: false
-  tls_crt: string       # base64 encoded PEM certificate
-  tls_key: string       # base64 encoded PEM private key
-  ca_crt: string        # base64 encoded CA certificate/chain
+  tls_crt: string       # required when enabled: base64 PEM cert (secret reference)
+  tls_key: string       # required when enabled: base64 PEM private key (secret reference)
+  ca_crt: string        # required when enabled: base64 PEM CA cert/chain (secret reference)
 ```
 
 **Note**: Values marked with "(secret reference)" should use the format `<path:secrets/path:key>` to reference secrets stored in the Secrets Vault.
@@ -296,10 +296,12 @@ When specified:
 ```yaml
 db2_manual_cert:
   enabled: true
-  tls_crt: <base64-encoded PEM certificate>
-  tls_key: <base64-encoded PEM private key>
-  ca_crt: <base64-encoded PEM CA chain>
+  tls_crt: "<path:secrets/path:db2_tls_crt>"
+  tls_key: "<path:secrets/path:db2_tls_key>"
+  ca_crt: "<path:secrets/path:db2_ca_crt>"
 ```
+
+Certificate and key material is sensitive. Store it in Secrets Manager and reference it with `<path:secrets/path:key>` through the GitOps secret resolution. Never commit it in plain text. When `enabled: true`, `tls_crt`, `tls_key` and `ca_crt` are all required, and rendering fails if any is missing.
 
 When `enabled: true`:
 - A Secret named `db2u-manual-certificate-<instance>` is created.
@@ -316,12 +318,11 @@ Customer certificates must be PEM encoded. The values are supplied base64-encode
 |---|---|---|
 | `tls_crt` | Yes | PEM certificate or chain, ordered leaf first, CA last |
 | `tls_key` | Yes | PEM private key |
-| `ca_crt` | No | PEM CA certificate or chain |
+| `ca_crt` | Yes (when enabled) | PEM CA certificate or chain |
 
 ### Customer Certificate Ingestion
 
-- If `ca_crt` is not supplied, the last certificate in the `tls_crt` chain is used as the CA. Wrong ordering yields the wrong CA, so keep the leaf first. Supplying `ca_crt` explicitly is recommended when a full CA chain is available.
-- When `db2_manual_cert` is enabled, `ca_crt` must be non-empty. The postsync Job fails with a clear error if it is empty, because the CA is needed for the JdbcCfg trust anchor.
+- When `db2_manual_cert` is enabled, Helm rendering fails if `tls_crt`, `tls_key` or `ca_crt` is missing.
 - The SANs must cover:
   - `db2_route_hostname`
   - `c-<db2_instance>-db2u-engn-svc.<namespace>.svc`
@@ -429,9 +430,9 @@ db2_route_hostname: db2-manage.company.example.com
 
 db2_manual_cert:
   enabled: true
-  tls_crt: "<base64-encoded certificate>"
-  tls_key: "<base64-encoded private key>"
-  ca_crt: "<base64-encoded CA chain>"
+  tls_crt: "<path:secrets/path:db2_tls_crt>"
+  tls_key: "<path:secrets/path:db2_tls_key>"
+  ca_crt: "<path:secrets/path:db2_ca_crt>"
 ```
 
 ### With backup and audit log upload enabled

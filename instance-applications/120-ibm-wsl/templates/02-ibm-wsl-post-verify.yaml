@@ -238,28 +238,29 @@ spec:
               echo "================================================================================"
               echo "Getting WSL Project ID for Predict"
               echo "================================================================================"
-              echo "Lookup Cloud Pak for Data admin username"
-              USERNAME=$(oc get secret ibm-iam-bindinfo-platform-auth-idp-credentials -n ${CPD_INSTANCE_NAMESPACE} --ignore-not-found -o json | jq -r '.data.admin_username' | base64 -d)
+              echo "Lookup Cloud Pak for Data admin credentials and ZenService URL..."
+              for i in $(seq 1 30); do
+                USERNAME=$(oc get secret ibm-iam-bindinfo-platform-auth-idp-credentials -n ${CPD_INSTANCE_NAMESPACE} --ignore-not-found -o jsonpath='{.data.admin_username}' 2>/dev/null | base64 -d 2>/dev/null || true)
 
-              if [[ -z ${USERNAME} ]]; then
-                export CPD_ADMIN_USERNAME="admin"
-                export SECRET_NAME="admin-user-details"
-                export ADMIN_PASSWORD_PROPERTY="initial_admin_password"
+                if [[ -z "${USERNAME}" ]]; then
+                  export CPD_ADMIN_USERNAME="admin"
+                  export SECRET_NAME="admin-user-details"
+                  export ADMIN_PASSWORD_PROPERTY="initial_admin_password"
+                else
+                  export CPD_ADMIN_USERNAME="cpadmin"
+                  export SECRET_NAME="ibm-iam-bindinfo-platform-auth-idp-credentials"
+                  export ADMIN_PASSWORD_PROPERTY="admin_password"
+                fi
 
-              else
-                export CPD_ADMIN_USERNAME="cpadmin"
-                export SECRET_NAME="ibm-iam-bindinfo-platform-auth-idp-credentials"
-                export ADMIN_PASSWORD_PROPERTY="admin_password"
-              fi
-              
-              
-              echo 
-              echo "Lookup Cloud Pak for Data admin password"
-              CPD_ADMIN_PASSWORD=$(oc get secret $SECRET_NAME -n ${CPD_INSTANCE_NAMESPACE} -o json | jq -r ".data.${ADMIN_PASSWORD_PROPERTY}" | base64 -d)
+                CPD_ADMIN_PASSWORD=$(oc get secret $SECRET_NAME -n ${CPD_INSTANCE_NAMESPACE} -o jsonpath="{.data.${ADMIN_PASSWORD_PROPERTY}}" 2>/dev/null | base64 -d 2>/dev/null || true)
+                URL=$(oc get ZenService lite-cr -o jsonpath="{.status.url}" -n ${CPD_INSTANCE_NAMESPACE} 2>/dev/null || true)
 
-              echo 
-              echo "Lookup Cloud Pak for Data admin url"
-              URL=$(oc get ZenService lite-cr -o jsonpath="{.status.url}{'\n'}" -n ${CPD_INSTANCE_NAMESPACE})
+                if [[ -n "${URL}" && -n "${CPD_ADMIN_USERNAME}" && -n "${CPD_ADMIN_PASSWORD}" ]]; then
+                  break
+                fi
+                echo "Waiting for ZenService URL and admin credentials ($i/30)..."
+                sleep 20
+              done
 
               if [[ -z ${URL} || -z ${CPD_ADMIN_USERNAME} || -z ${CPD_ADMIN_PASSWORD} ]]; then
                 echo "CPD admin username/password/url details are missing, please check your Cloud Pak For Data instance health!"
@@ -338,14 +339,16 @@ spec:
               SM_AWS_ACCESS_KEY_ID=$(cat /etc/mas/creds/aws/aws_access_key_id)
               SM_AWS_SECRET_ACCESS_KEY=$(cat /etc/mas/creds/aws/aws_secret_access_key)
               export SM_AWS_REGION=${REGION_ID}
-              sm_login
+              if sm_login; then
+                SECRET_NAME_WSL_PROJECT_ID=${ACCOUNT_ID}/${CLUSTER_ID}/${INSTANCE_ID}/$CPD_WSL_PROJECT_NAME
+                TAGS="[{\"Key\": \"source\", \"Value\": \"cpd-wsl-post-verify\"}, {\"Key\": \"account\", \"Value\": \"${ACCOUNT_ID}\"}, {\"Key\": \"cluster\", \"Value\": \"${CLUSTER_ID}\"}]"
+                sm_update_secret $SECRET_NAME_WSL_PROJECT_ID "{\"wsl_project_id\": \"$WSL_PROJECT_ID\" }" "${TAGS}" || echo "WARNING: Failed to update secret $SECRET_NAME_WSL_PROJECT_ID"
 
-              SECRET_NAME_WSL_PROJECT_ID=${ACCOUNT_ID}/${CLUSTER_ID}/${INSTANCE_ID}/$CPD_WSL_PROJECT_NAME
-              TAGS="[{\"Key\": \"source\", \"Value\": \"cpd-wsl-post-verify\"}, {\"Key\": \"account\", \"Value\": \"${ACCOUNT_ID}\"}, {\"Key\": \"cluster\", \"Value\": \"${CLUSTER_ID}\"}]"
-              sm_update_secret $SECRET_NAME_WSL_PROJECT_ID "{\"wsl_project_id\": \"$WSL_PROJECT_ID\" }" "${TAGS}"
-
-              SECRET_NAME_WATSON_STUDIO=${ACCOUNT_ID}/${CLUSTER_ID}/${INSTANCE_ID}/wsl-cp4d
-              sm_update_secret $SECRET_NAME_WATSON_STUDIO "{\"url\": \"$CPD_ADMIN_URL\", \"username\": \"$CPD_ADMIN_USERNAME\", \"password\": \"$CPD_ADMIN_PASSWORD\" }" "${TAGS}"
+                SECRET_NAME_WATSON_STUDIO=${ACCOUNT_ID}/${CLUSTER_ID}/${INSTANCE_ID}/wsl-cp4d
+                sm_update_secret $SECRET_NAME_WATSON_STUDIO "{\"url\": \"$CPD_ADMIN_URL\", \"username\": \"$CPD_ADMIN_USERNAME\", \"password\": \"$CPD_ADMIN_PASSWORD\" }" "${TAGS}" || echo "WARNING: Failed to update secret $SECRET_NAME_WATSON_STUDIO"
+              else
+                echo "WARNING: Failed to log into AWS Secrets Manager, skipping secret updates"
+              fi
 
               echo "Done"
 

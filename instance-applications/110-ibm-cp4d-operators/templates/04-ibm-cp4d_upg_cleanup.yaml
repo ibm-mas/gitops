@@ -24,7 +24,9 @@ Increment this value whenever you make a change to an immutable field of the Job
 E.g. passing in a new environment variable.
 Included in $_job_hash (see below).
 */}}
-{{- $_job_version := "v10" }}
+
+{{- $_job_version := "v5" }}
+
 
 {{- /*
 10 char hash appended to the job name taking into account $_job_config_values, $_job_version and $_cli_image_digest
@@ -126,9 +128,18 @@ spec:
                 echo "CPD 5.4.0+ Upgrade detected: Cleaning up legacy OLM Subscriptions and CSVs..."
                 echo "================================================================================"
 
-                for SUB in cpd-platform-operator ibm-common-service-operator ibm-namespace-scope-operator ibm-zen-operator operand-deployment-lifecycle-manager-app; do
+                # An upgrade from 5.3.x is detected by legacy OLM Subscriptions, or by a ZenService that already exists in the
+                # instance namespace (a fresh install has none at this point, and the Subscriptions may already be gone when
+                # this Job runs again). Remember it, so that upgrade-only follow-up jobs (e.g. cpd-edb-cert-heal) can tell
+                # an upgrade from a fresh install.
+                UPGRADE_DETECTED="false"
+                if [[ -n "${CPD_INSTANCE_NAMESPACE}" && -n "$(oc get zenservice lite-cr -n ${CPD_INSTANCE_NAMESPACE} --ignore-not-found -o name 2>/dev/null)" ]]; then
+                  UPGRADE_DETECTED="true"
+                fi
+                for SUB in cpd-platform-operator ibm-common-service-operator ibm-namespace-scope-operator ibm-zen-operator operand-deployment-lifecycle-manager-app ibm-iam-operator ibm-im-operator ibm-postgresql-operator cloud-native-postgresql; do
                   echo "Checking Subscription ${SUB}..."
                   if oc get Subscription ${SUB} -n ${CPD_OPERATORS_NAMESPACE} &>/dev/null; then
+                    UPGRADE_DETECTED="true"
                     echo "Deleting legacy OLM Subscription ${SUB}..."
                     oc delete Subscription ${SUB} -n ${CPD_OPERATORS_NAMESPACE} --ignore-not-found
                   fi
@@ -136,13 +147,28 @@ spec:
 
                 # Delete legacy ClusterServiceVersions left over from 5.3.x OLM
                 echo "Deleting legacy ClusterServiceVersions in ${CPD_OPERATORS_NAMESPACE}..."
-                for CSV_PREFIX in cpd-platform-operator ibm-common-service-operator ibm-namespace-scope-operator ibm-zen-operator operand-deployment-lifecycle-manager; do
+                for CSV_PREFIX in cpd-platform-operator ibm-common-service-operator ibm-namespace-scope-operator ibm-zen-operator operand-deployment-lifecycle-manager ibm-iam-operator ibm-im-operator ibm-postgresql-operator cloud-native-postgresql; do
                   for CSV_NAME in $(oc get csv -n ${CPD_OPERATORS_NAMESPACE} -o jsonpath='{.items[*].metadata.name}' 2>/dev/null); do
                     if [[ "${CSV_NAME}" == ${CSV_PREFIX}* ]]; then
                       echo "Deleting legacy ClusterServiceVersion ${CSV_NAME}..."
                       oc delete csv "${CSV_NAME}" -n ${CPD_OPERATORS_NAMESPACE} --ignore-not-found
                     fi
                   done
+                done
+
+                # Delete legacy OLM mutating and validating webhook configurations if present
+                echo "Cleaning up legacy OLM admission webhook configurations..."
+                for MW in $(oc get mutatingwebhookconfigurations -o jsonpath='{.items[*].metadata.name}' 2>/dev/null); do
+                  if [[ "${MW}" == *ibm-common-service* || "${MW}" == *ibm-operandrequest* || "${MW}" == *ibm-im-operator* || "${MW}" == *ibm-iam* ]]; then
+                    echo "Deleting legacy MutatingWebhookConfiguration ${MW}..."
+                    oc delete mutatingwebhookconfiguration "${MW}" --ignore-not-found || true
+                  fi
+                done
+                for VW in $(oc get validatingwebhookconfigurations -o jsonpath='{.items[*].metadata.name}' 2>/dev/null); do
+                  if [[ "${VW}" == *ibm-common-service* || "${VW}" == *ibm-im-operator* || "${VW}" == *ibm-iam* ]]; then
+                    echo "Deleting legacy ValidatingWebhookConfiguration ${VW}..."
+                    oc delete validatingwebhookconfiguration "${VW}" --ignore-not-found || true
+                  fi
                 done
 
                 # Ensure CommonService license acceptance is set
@@ -167,85 +193,26 @@ spec:
                   # Clean up legacy 5.3.x OperandRequests that are orphaned or stuck in Pending
                   if oc get operandrequest catalog-api-ibm-licensing-request -n ${CPD_INSTANCE_NAMESPACE} &>/dev/null; then
                     echo "Deleting legacy 5.3.x catalog-api-ibm-licensing-request OperandRequest in ${CPD_INSTANCE_NAMESPACE}..."
-                    oc delete operandrequest catalog-api-ibm-licensing-request -n ${CPD_INSTANCE_NAMESPACE} --ignore-not-found
-                  fi
-
-                  # Ensure platform-auth-idp, oauth-client-map, and ibmcloud-cluster-info configmaps exist to unblock ibm-iam-operator and ZenService lite-cr startup
-                  if ! oc get cm platform-auth-idp -n ${CPD_INSTANCE_NAMESPACE} &>/dev/null; then
-                    echo "Creating platform-auth-idp ConfigMap in ${CPD_INSTANCE_NAMESPACE}..."
-                    oc create cm platform-auth-idp -n ${CPD_INSTANCE_NAMESPACE} --from-literal=MASTER_PATH=/usr/share/idm/master || true
-                  fi
-                  if ! oc get cm oauth-client-map -n ${CPD_INSTANCE_NAMESPACE} &>/dev/null; then
-                    echo "Creating oauth-client-map ConfigMap in ${CPD_INSTANCE_NAMESPACE}..."
-                    oc create cm oauth-client-map -n ${CPD_INSTANCE_NAMESPACE} --from-literal=CLUSTER_CA_DOMAIN=mycluster.icp || true
-                  fi
-                  if ! oc get cm ibmcloud-cluster-info -n ${CPD_INSTANCE_NAMESPACE} &>/dev/null; then
-                    if oc get cm ibmcloud-cluster-info -n kube-public &>/dev/null; then
-                      echo "Copying ibmcloud-cluster-info to ${CPD_INSTANCE_NAMESPACE}..."
-                      oc get cm ibmcloud-cluster-info -n kube-public -o yaml | sed "s/namespace: .*/namespace: ${CPD_INSTANCE_NAMESPACE}/" | oc apply -f - || true
-                    else
-                      echo "Creating default ibmcloud-cluster-info in ${CPD_INSTANCE_NAMESPACE}..."
-                      oc create cm ibmcloud-cluster-info -n ${CPD_INSTANCE_NAMESPACE} --from-literal=cluster_name=mycluster --from-literal=cluster_address=10.0.0.1 || true
-                    fi
+                    # Strip the finalizer first: ODLM cannot clean up this stale request (OperandRegistry not found), so a plain delete would hang forever
+                    oc patch operandrequest catalog-api-ibm-licensing-request -n ${CPD_INSTANCE_NAMESPACE} --type=merge -p '{"metadata":{"finalizers":[]}}' || true
+                    oc delete operandrequest catalog-api-ibm-licensing-request -n ${CPD_INSTANCE_NAMESPACE} --ignore-not-found --wait=false
                   fi
                 fi
 
-                if [[ -n "${CPD_OPERATORS_NAMESPACE}" ]]; then
-                  if ! oc get cm platform-auth-idp -n ${CPD_OPERATORS_NAMESPACE} &>/dev/null; then
-                    echo "Creating platform-auth-idp ConfigMap in ${CPD_OPERATORS_NAMESPACE}..."
-                    oc create cm platform-auth-idp -n ${CPD_OPERATORS_NAMESPACE} --from-literal=MASTER_PATH=/usr/share/idm/master || true
-                  fi
-                  if ! oc get cm oauth-client-map -n ${CPD_OPERATORS_NAMESPACE} &>/dev/null; then
-                    echo "Creating oauth-client-map ConfigMap in ${CPD_OPERATORS_NAMESPACE}..."
-                    oc create cm oauth-client-map -n ${CPD_OPERATORS_NAMESPACE} --from-literal=CLUSTER_CA_DOMAIN=mycluster.icp || true
-                  fi
-                  if ! oc get cm product-configmap -n ${CPD_OPERATORS_NAMESPACE} &>/dev/null; then
-                    if oc get cm product-configmap -n ${CPD_INSTANCE_NAMESPACE} &>/dev/null; then
-                      echo "Copying product-configmap to ${CPD_OPERATORS_NAMESPACE}..."
-                      oc get cm product-configmap -n ${CPD_INSTANCE_NAMESPACE} -o yaml | sed "s/namespace: .*/namespace: ${CPD_OPERATORS_NAMESPACE}/" | oc apply -f - || true
-                    else
-                      echo "Creating default product-configmap in ${CPD_OPERATORS_NAMESPACE}..."
-                      oc create cm product-configmap -n ${CPD_OPERATORS_NAMESPACE} --from-literal=PRODUCT_NAME="IBM Cloud Platform Common Services" || true
-                    fi
-                  fi
-                  if ! oc get cm ibmcloud-cluster-info -n ${CPD_OPERATORS_NAMESPACE} &>/dev/null; then
-                    if oc get cm ibmcloud-cluster-info -n kube-public &>/dev/null; then
-                      echo "Copying ibmcloud-cluster-info to ${CPD_OPERATORS_NAMESPACE}..."
-                      oc get cm ibmcloud-cluster-info -n kube-public -o yaml | sed "s/namespace: .*/namespace: ${CPD_OPERATORS_NAMESPACE}/" | oc apply -f - || true
-                    else
-                      echo "Creating default ibmcloud-cluster-info in ${CPD_OPERATORS_NAMESPACE}..."
-                      oc create cm ibmcloud-cluster-info -n ${CPD_OPERATORS_NAMESPACE} --from-literal=cluster_name=mycluster --from-literal=cluster_address=10.0.0.1 || true
-                    fi
-                  fi
-                  if ! oc get secret ibmcloud-cluster-ca-cert -n ${CPD_OPERATORS_NAMESPACE} &>/dev/null; then
-                    if oc get secret cs-ca-certificate-secret -n ${CPD_OPERATORS_NAMESPACE} &>/dev/null; then
-                      echo "Creating ibmcloud-cluster-ca-cert alias from cs-ca-certificate-secret in ${CPD_OPERATORS_NAMESPACE}..."
-                      oc get secret cs-ca-certificate-secret -n ${CPD_OPERATORS_NAMESPACE} -o json | jq '.metadata.name = "ibmcloud-cluster-ca-cert" | del(.metadata.resourceVersion, .metadata.uid, .metadata.creationTimestamp, .metadata.annotations, .metadata.ownerReferences)' | oc apply -f - || true
-                    fi
-                  fi
-                  if ! oc get secret platform-auth-idp-credentials -n ${CPD_OPERATORS_NAMESPACE} &>/dev/null; then
-                    if oc get secret platform-auth-idp-credentials -n ${CPD_INSTANCE_NAMESPACE} &>/dev/null; then
-                      echo "Copying platform-auth-idp-credentials to ${CPD_OPERATORS_NAMESPACE}..."
-                      oc get secret platform-auth-idp-credentials -n ${CPD_INSTANCE_NAMESPACE} -o json | jq ".metadata.namespace = \"${CPD_OPERATORS_NAMESPACE}\" | del(.metadata.resourceVersion, .metadata.uid, .metadata.creationTimestamp, .metadata.annotations, .metadata.ownerReferences)" | oc apply -f - || true
-                    fi
-                  fi
+                # Remove a stale zen-ca-cert-secret left in the operators namespace by the 5.3.x install.
+                # ODLM copies cs-ca-certificate-secret to zen-ca-cert-secret for the Zen operator's zen-ca-operand-request
+                # (OperandBindInfo ibm-zen-bindinfo). The old copy is owned by the previous install's request, and a new
+                # request then gets no copy in the instance namespace, so ZenService stays at 3% with
+                # "CA CERT FAILURE. zen-ca-cert-secret not created yet" (and the CA addon waits for Zen: a deadlock).
+                # Only delete the copy that ODLM manages; a secret that is not an ODLM copy is left alone.
+                if [[ "$(oc get secret zen-ca-cert-secret -n ${CPD_OPERATORS_NAMESPACE} --ignore-not-found -o jsonpath='{.metadata.labels.operator\.ibm\.com/managedBy-opbi}')" == "copy" ]]; then
+                  echo "Deleting stale ODLM-managed copy zen-ca-cert-secret in ${CPD_OPERATORS_NAMESPACE}..."
+                  oc delete secret zen-ca-cert-secret -n ${CPD_OPERATORS_NAMESPACE} --ignore-not-found
+                fi
 
-                  # Ensure CommonWebUI CR exists if the CRD is installed so im-needs-ui OperandRequest reaches Ready
-                  if oc get crd commonwebuis.operators.ibm.com &>/dev/null; then
-                    if ! oc get CommonWebUI common-web-ui -n ${CPD_OPERATORS_NAMESPACE} &>/dev/null; then
-                      echo "Creating default CommonWebUI common-web-ui in ${CPD_OPERATORS_NAMESPACE}..."
-                      cat <<EOF | oc apply -f - || true
-apiVersion: operators.ibm.com/v1alpha1
-kind: CommonWebUI
-metadata:
-  name: common-web-ui
-  namespace: ${CPD_OPERATORS_NAMESPACE}
-spec:
-  scaleConfig: small
-  replicas: 1
-EOF
-                    fi
-                  fi
+                if [[ "${UPGRADE_DETECTED}" == "true" && -n "${CPD_INSTANCE_NAMESPACE}" ]]; then
+                  echo "Recording the 5.3.x to 5.4.0 upgrade in ConfigMap cpd-540-upgrade-marker in ${CPD_INSTANCE_NAMESPACE}..."
+                  oc create configmap cpd-540-upgrade-marker -n ${CPD_INSTANCE_NAMESPACE} --from-literal=detectedAt="$(date -u +%Y-%m-%dT%H:%M:%SZ)" --dry-run=client -o yaml | oc apply -f -
                 fi
 
                 echo "Legacy OLM cleanup for CPD 5.4.0 complete. Proceeding with Helm deployment."

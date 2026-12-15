@@ -8,7 +8,7 @@ Instantiated by the [`116-ibm-cp4d-post-verify-app.yaml`](https://github.com/ibm
 
 This chart verifies that the Cloud Pak for Data admin username, password and URL are available once the CPD platform has been installed. It is used for CPD 5.4.0 and above, where the platform is installed by the `cpd-platform` ArgoCD application (wave 115) rather than by a Job in the `110-ibm-cp4d` chart.
 
-The Job waits (up to 60 minutes) for the `lite-cr` `ZenService` to publish its URL, then checks the admin credentials secret and prints the dashboard URL and admin username. It runs at sync-wave 116, before the CPD services at wave 120.
+The Job waits (up to 60 minutes) until both the platform `Ibmcpd` CR (`status.controlPlaneStatus`) and the `lite-cr` `ZenService` (`status.zenStatus`) report `Completed`, so it also works when the Job is deleted and recreated while the platform is still reconciling. It then reads the URL, checks the admin credentials secret and prints the dashboard URL and admin username. It runs at sync-wave 116, before the CPD services at wave 120.
 
 For CPD below 5.4.0 the equivalent Job is part of the [`110-ibm-cp4d`](../110-ibm-cp4d/README.md) chart.
 
@@ -49,7 +49,7 @@ custom_labels:
 ### Key behaviors
 
 - Rendered only for CPD 5.4.0 and above (the root application is gated on the CPD version).
-- Waits for `ZenService/lite-cr` to report a URL before checking the admin credentials, instead of failing immediately.
+- Waits for `Ibmcpd` and `ZenService/lite-cr` to report `Completed` before checking the admin credentials, instead of failing immediately.
 - Uses a namespaced Role limited to `get` on the two admin credential secrets and on `lite-cr`.
 - Uses a hashed Job name so ArgoCD can recreate the Job when immutable Job inputs change.
 

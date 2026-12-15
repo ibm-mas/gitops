@@ -61,7 +61,14 @@ Applications are deployed in the following order (controlled by sync-wave annota
 2. **100-121: Dependencies** - SLS, Db2, CP4D, databases, and CP4D services
 3. **130: MAS Suite** - Core MAS suite installation and configurations
 4. **200: Workspaces** - MAS workspace creation
-5. **500-550: Applications** - MAS application installations and configurations
+5. **500-551: Applications** - each MAS app is deployed as a contiguous block: primary Db2 (PDB) -> in-cluster Db2 JDBC config -> app install -> app workspace config -> standby Db2 (SDB). Waves are computed by the `ibm-mas-instance-root.syncwave` helper in [`_helpers.tpl`](templates/_helpers.tpl). The JDBC config (`130-ibm-mas-suite-configs-app.yaml`) moves into the block only for in-cluster Db2 of non-Manage apps; otherwise it stays at `130`.
+   - **Manage**: PDB `120`, install `502`, workspace config `503`, SDB `504` (JDBC config stays at `130`)
+   - **Facilities**: PDB `505`, JDBC `506`, install `507`, workspace config `508`, SDB `509`
+   - **Monitor / IoT**: Monitor then IoT when the Monitor or IoT channel is >= 9.2 (Monitor `510`-`514`, IoT `515`-`519`); otherwise IoT then Monitor (IoT `510`-`514`, Monitor `515`-`519`)
+   - **Health**: PDB `520`, JDBC `521`, install `522`, workspace config `523`, SDB `524`
+   - **Assist**: `525`-`529`; **Visual Inspection**: `530`-`534`; **Optimizer**: `535`-`539`
+   - **Predict**: PDB `540`, JDBC `541`, install `542`, workspace config `543`, SDB `544`
+   - **551**: Addons config
 6. **600: RBAC & Post-Sync** - RBAC setup and post-deployment validation
 
 ## Configuration Files
@@ -144,7 +151,8 @@ The following parameters are passed from the parent Cluster Root ApplicationSet 
 | `sm.aws_secret_access_key` | AWS Secrets Manager secret access key | From configuration |
 | `devops.mongo_uri` | DevOps MongoDB URI | Passed from cluster root |
 | `devops.build_number` | DevOps build number | Passed from cluster root |
-| `notifications.slack_channel_id` | Slack channel for notifications | Passed from cluster root |
+| `notifications.slack_channel_id` | Slack channel for notifications. When set, the Maximo Manage application (the `manage` install and its workspace config) also subscribes to the `on-custom-status`, `on-custom-status-recovered` and `on-custom-status-success` triggers (failure -> recovered -> success) via the `slack` service, and gets the annotations `mas.ibm.com/domain` (`ibm_mas_suite.mas_domain`/`domain`) and `mas.ibm.com/channel` (`ibm_mas_suite.mas_channel`) that the messages show. These triggers and templates must exist in the ArgoCD instance's notifications configuration (`argocd-notifications-cm`, rendered by the operator from its `NotificationsConfiguration`). | Passed from cluster root |
+| `notifications.slack_webhook_url` | When this or `notifications.slack_channel_id` is set, the db2u, suite and manage Applications subscribe to the `on-sync-running` "Deployment Started" Slack notification (`slack` webhook service) and get the `mas.ibm.com/domain` and `mas.ibm.com/channel` annotations the message shows. The URL itself is not used by the instance root; the webhook is the `slack-webhook-url` key of `argocd-notifications-secret` | Passed from cluster root |
 | `mas_catalog_version` | MAS catalog version | Passed from cluster root |
 | `application_admin_service_account.name` | Application admin service account name | Passed from cluster root |
 | `application_admin_service_account.namespace` | Application admin service account namespace | Passed from cluster root |
@@ -222,7 +230,10 @@ The following table lists all ArgoCD applications defined in the templates folde
 | [`115-ibm-cpd-platform-app.yaml`](templates/115-ibm-cpd-platform-app.yaml) | cpd-platform | ✓ | | | 115 |
 | [`115-ibm-zen-app.yaml`](templates/115-ibm-zen-app.yaml) | zen | ✓ | | | 115 |
 | [`116-ibm-cp4d-post-verify-app.yaml`](templates/116-ibm-cp4d-post-verify-app.yaml) | cp4d-post-verify | ✓ | | | 116 |
+
+| [`120-ibm-cpd-edb-cert-heal-app.yaml`](templates/120-ibm-cpd-edb-cert-heal-app.yaml) | cpd-edb-cert-heal | ✓ | | | 120 |
 | [`120-db2-databases-app.yaml`](templates/120-db2-databases-app.yaml) | db2-db | | ✓ | | 120 |
+
 | [`120-dbs-rds-databases-app.yaml`](templates/120-dbs-rds-databases-app.yaml) | dbs-rds-db | | | ✓ | 120 |
 | [`120-ibm-cognos-analytics-app.yaml`](templates/120-ibm-cognos-analytics-app.yaml) | cognos | ✓ | | | 120 |
 | [`120-ibm-spark-app.yaml`](templates/120-ibm-spark-app.yaml) | spark | ✓ | | | 120 |
@@ -233,17 +244,17 @@ The following table lists all ArgoCD applications defined in the templates folde
 | [`130-ibm-mas-suite-app.yaml`](templates/130-ibm-mas-suite-app.yaml) | suite | | | ✓ | 130 |
 | [`130-ibm-mas-suite-configs-app.yaml`](templates/130-ibm-mas-suite-configs-app.yaml) | mas_config_name | | ✓ | | 130 |
 | [`200-ibm-mas-workspaces.yaml`](templates/200-ibm-mas-workspaces.yaml) | workspace | | ✓ | | 200 |
-| [`500-ibm-mas-masapp-manage-install.yaml`](templates/500-ibm-mas-masapp-manage-install.yaml) | manage | | | ✓ | 500 |
-| [`505-ibm-mas-masapp-facilities-install.yaml`](templates/505-ibm-mas-masapp-facilities-install.yaml) | facilities | | | ✓ | 505 |
-| [`510-ibm-mas-masapp-assist-install.yaml`](templates/510-ibm-mas-masapp-assist-install.yaml) | assist | | | ✓ | 510 |
-| [`510-ibm-mas-masapp-iot-install.yaml`](templates/510-ibm-mas-masapp-iot-install.yaml) | iot | | | ✓ | 510 |
-| [`510-ibm-mas-masapp-visualinspection-install.yaml`](templates/510-ibm-mas-masapp-visualinspection-install.yaml) | visualinspection | | | ✓ | 510 |
-| [`510-550-ibm-mas-masapp-configs.yaml`](templates/510-550-ibm-mas-masapp-configs.yaml) | masapp-config | | ✓ | | 510-550 |
-| [`520-ibm-mas-masapp-health-install.yaml`](templates/520-ibm-mas-masapp-health-install.yaml) | health | | | ✓ | 520 |
-| [`520-ibm-mas-masapp-monitor-install.yaml`](templates/520-ibm-mas-masapp-monitor-install.yaml) | monitor | | | ✓ | 520 |
-| [`520-ibm-mas-masapp-optimizer-install.yaml`](templates/520-ibm-mas-masapp-optimizer-install.yaml) | optimizer | | | ✓ | 520 |
-| [`540-ibm-mas-masapp-predict-install.yaml`](templates/540-ibm-mas-masapp-predict-install.yaml) | predict | | | ✓ | 540 |
-| [`550-ibm-mas-addons-config.yaml`](templates/550-ibm-mas-addons-config.yaml) | addons | | ✓ | | 550 |
+| [`500-ibm-mas-masapp-manage-install.yaml`](templates/500-ibm-mas-masapp-manage-install.yaml) | manage | | | ✓ | Per app block, see Deployment Sequence |
+| [`505-ibm-mas-masapp-facilities-install.yaml`](templates/505-ibm-mas-masapp-facilities-install.yaml) | facilities | | | ✓ | Per app block, see Deployment Sequence |
+| [`510-ibm-mas-masapp-assist-install.yaml`](templates/510-ibm-mas-masapp-assist-install.yaml) | assist | | | ✓ | Per app block, see Deployment Sequence |
+| [`510-ibm-mas-masapp-iot-install.yaml`](templates/510-ibm-mas-masapp-iot-install.yaml) | iot | | | ✓ | Per app block, see Deployment Sequence |
+| [`510-ibm-mas-masapp-visualinspection-install.yaml`](templates/510-ibm-mas-masapp-visualinspection-install.yaml) | visualinspection | | | ✓ | Per app block, see Deployment Sequence |
+| [`510-550-ibm-mas-masapp-configs.yaml`](templates/510-550-ibm-mas-masapp-configs.yaml) | masapp-config | | ✓ | | Per app block, see Deployment Sequence |
+| [`520-ibm-mas-masapp-health-install.yaml`](templates/520-ibm-mas-masapp-health-install.yaml) | health | | | ✓ | Per app block, see Deployment Sequence |
+| [`520-ibm-mas-masapp-monitor-install.yaml`](templates/520-ibm-mas-masapp-monitor-install.yaml) | monitor | | | ✓ | Per app block, see Deployment Sequence |
+| [`520-ibm-mas-masapp-optimizer-install.yaml`](templates/520-ibm-mas-masapp-optimizer-install.yaml) | optimizer | | | ✓ | Per app block, see Deployment Sequence |
+| [`540-ibm-mas-masapp-predict-install.yaml`](templates/540-ibm-mas-masapp-predict-install.yaml) | predict | | | ✓ | Per app block, see Deployment Sequence |
+| [`550-ibm-mas-addons-config.yaml`](templates/550-ibm-mas-addons-config.yaml) | addons | | ✓ | | 551 |
 | [`600-application-admin-rbac-app.yaml`](templates/600-application-admin-rbac-app.yaml) | application-admin-rbac | | ✓ | | 600 |
 | [`600-ibm-post-sync-jobs.yaml`](templates/600-ibm-post-sync-jobs.yaml) | postsyncjobs | | | ✓ | 600 |
 

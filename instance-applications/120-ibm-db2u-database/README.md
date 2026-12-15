@@ -287,7 +287,8 @@ db2_route_hostname: db2-manage.company.example.com
 ```
 
 When specified:
-- `Route.spec.host` uses the configured hostname.
+- `Route.spec.host` uses the configured hostname for the primary Db2 instance.
+- Standby (`sdb`) instances always keep the generated `reportdb-...` hostname, so `db2_route_hostname` is ignored for them.
 - The hostname is added to the cert-manager certificate SAN list when using the default certificate workflow.
 - Existing Route behavior is unchanged when the value is not set.
 
@@ -307,6 +308,7 @@ When `enabled: true`:
 - A Secret named `db2u-manual-certificate-<instance>` is created.
 - `Db2uInstance.spec.environment.ssl.secretName` references the customer certificate Secret.
 - Db2 presents the customer certificate during TLS handshakes.
+- The cert-manager `Issuer` and `Certificate` (`db2u-certificate-<instance>`) are not rendered.
 
 When disabled, the existing cert-manager issued certificate remains in use.
 

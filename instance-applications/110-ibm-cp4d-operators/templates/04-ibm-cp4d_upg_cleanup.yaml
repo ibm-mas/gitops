@@ -24,7 +24,7 @@ Increment this value whenever you make a change to an immutable field of the Job
 E.g. passing in a new environment variable.
 Included in $_job_hash (see below).
 */}}
-{{- $_job_version := "v14" }}
+{{- $_job_version := "v15" }}
 
 {{- /*
 10 char hash appended to the job name taking into account $_job_config_values, $_job_version and $_cli_image_digest
@@ -134,7 +134,7 @@ spec:
                 if [[ -n "${CPD_INSTANCE_NAMESPACE}" && -n "$(oc get zenservice lite-cr -n ${CPD_INSTANCE_NAMESPACE} --ignore-not-found -o name 2>/dev/null)" ]]; then
                   UPGRADE_DETECTED="true"
                 fi
-                for SUB in cpd-platform-operator ibm-common-service-operator ibm-namespace-scope-operator ibm-zen-operator operand-deployment-lifecycle-manager-app ibm-iam-operator ibm-im-operator ibm-postgresql-operator cloud-native-postgresql; do
+                for SUB in cpd-platform-operator ibm-common-service-operator ibm-namespace-scope-operator ibm-zen-operator operand-deployment-lifecycle-manager-app ibm-iam-operator ibm-im-operator ibm-postgresql-operator cloud-native-postgresql ibm-cpd-wml-operator ibm-cpd-ae-operator ibm-cpd-ws-operator ibm-cpd-ccs-operator ibm-cpd-datarefinery-operator ibm-cpd-ws-runtimes-operator cpd-spss-operator ibm-cpd-canvasbase-operator-catalog-subscription; do
                   echo "Checking Subscription ${SUB}..."
                   if oc get Subscription ${SUB} -n ${CPD_OPERATORS_NAMESPACE} &>/dev/null; then
                     UPGRADE_DETECTED="true"
@@ -143,15 +143,24 @@ spec:
                   fi
                 done
 
-                # Delete legacy ClusterServiceVersions left over from 5.3.x OLM
+                # Delete legacy ClusterServiceVersions left over from 5.2.x / 5.3.x OLM
                 echo "Deleting legacy ClusterServiceVersions in ${CPD_OPERATORS_NAMESPACE}..."
-                for CSV_PREFIX in cpd-platform-operator ibm-common-service-operator ibm-namespace-scope-operator ibm-zen-operator operand-deployment-lifecycle-manager ibm-iam-operator ibm-im-operator ibm-postgresql-operator cloud-native-postgresql; do
+                for CSV_PREFIX in cpd-platform-operator ibm-common-service-operator ibm-namespace-scope-operator ibm-zen-operator operand-deployment-lifecycle-manager ibm-iam-operator ibm-im-operator ibm-postgresql-operator cloud-native-postgresql ibm-cpd-wml-operator analyticsengine-operator ibm-cpd-wsl ibm-cpd-ccs ibm-cpd-datarefinery ibm-cpd-ws-runtimes ibm-cpd-spss ibm-cpd-canvasbase; do
                   for CSV_NAME in $(oc get csv -n ${CPD_OPERATORS_NAMESPACE} -o jsonpath='{.items[*].metadata.name}' 2>/dev/null); do
                     if [[ "${CSV_NAME}" == ${CSV_PREFIX}* ]]; then
                       echo "Deleting legacy ClusterServiceVersion ${CSV_NAME}..."
                       oc delete csv "${CSV_NAME}" -n ${CPD_OPERATORS_NAMESPACE} --ignore-not-found
                     fi
                   done
+                done
+
+                # Delete legacy OLM-managed Deployments so 5.4.0 Helm charts can recreate them cleanly without StrategicMergePatch env conflicts
+                echo "Cleaning up legacy OLM-managed operator Deployments in ${CPD_OPERATORS_NAMESPACE}..."
+                for DEP in ibm-cpd-wml-operator ibm-cpd-ae-operator ibm-cpd-ws-operator ibm-cpd-ccs-operator ibm-cpd-datarefinery-operator ibm-cpd-ws-runtimes-operator cpd-spss-operator ibm-cpd-canvasbase-operator; do
+                  if oc get deployment "${DEP}" -n ${CPD_OPERATORS_NAMESPACE} &>/dev/null; then
+                    echo "Deleting legacy OLM Deployment ${DEP}..."
+                    oc delete deployment "${DEP}" -n ${CPD_OPERATORS_NAMESPACE} --ignore-not-found
+                  fi
                 done
 
                 # Delete legacy OLM mutating and validating webhook configurations if present

@@ -81,9 +81,27 @@ ibm_aiservice_tenant:
   tenant_entitlement_end_date: string
   
   aiservice_operator_log_level: string
+
+  # Deprovisioning
+  enable_deprovisioning: boolean (default: false)
+  auto_delete: boolean (default: false)
 ```
 
 **Note**: Values marked with "(secret reference)" should use the format `<path:secrets/path:key>` to reference secrets stored in the Secrets Vault.
+
+## Deprovisioning
+
+| Parameter | Default | Description |
+|-----------|---------|-------------|
+| `enable_deprovisioning` | `false` | When `true`, the tenant is deprovisioned when its `AIServiceTenant` CR is deleted |
+| `auto_delete` | `false` | When `true`, ArgoCD prunes the tenant's resources automatically when they are removed from the GitOps repo (`syncPolicy.automated.prune: true` on the tenant Application) |
+| `delete_secrets` | `false` | Not a chart value. A tenant deprovision pipeline / `mas gitops-deprovision-aiservice-tenant --delete-secrets` parameter (set under `aiservice_tenant` in `aiservice-tenant-params.yaml`). When `true`, the tenant's secrets are deleted from AWS Secrets Manager after the tenant namespace has been removed |
+
+Notes on secret deletion:
+
+- `delete_secrets: true` only makes sense if `auto_delete: true`. If `auto_delete` is `false`, the application is not pruned and still exists in ArgoCD, so deleting its secrets would cause it to fail to render. `mas gitops-deprovision-aiservice-tenant` validates this and exits with an error, without deleting anything, if `auto_delete` is not `true` but `delete_secrets` is `true`.
+- `delete_secrets: true` relies on a check performed by Instana. The secrets are only deleted once Instana reports that no pods remain in the tenant namespace, so `INSTANA_URL` and `INSTANA_TOKEN` must be set and Instana must be monitoring the cluster. If Instana cannot confirm this, the secrets are preserved and the command fails.
+- With `delete_secrets: false` (default) Instana is not needed and the secrets are preserved.
 
 ## Base Instance Values
 

@@ -5476,6 +5476,13 @@ oc logs -n &lt;tenant-namespace&gt; -l control-plane=ibm-aiservice --tail=100
 <td><code>application_admin_role</code></td>
 </tr>
 <tr>
+<td><code>Secret</code></td>
+<td>Customer certificate secret (<code>db2u-manual-certificate-&lt;instance&gt;</code>)</td>
+<td>DB2 application namespace</td>
+<td>When <code>db2_manual_cert.enabled</code> is true</td>
+<td><code>application_admin_role</code></td>
+</tr>
+<tr>
 <td><code>NetworkPolicy</code></td>
 <td>HADR network policy</td>
 <td>DB2 application namespace</td>
@@ -5601,6 +5608,16 @@ private_nlb:
   enabled: boolean         # default: false
   subnet_ids: list(string) # required when enabled: true
   port: number             # default: 50001
+
+# Custom Route Hostname (optional)
+db2_route_hostname: string
+
+# Customer-supplied certificate (optional)
+db2_manual_cert:
+  enabled: boolean      # default: false
+  tls_crt: string       # required when enabled: base64 PEM cert (secret reference)
+  tls_key: string       # required when enabled: base64 PEM private key (secret reference)
+  ca_crt: string        # required when enabled: base64 PEM CA cert/chain (secret reference)
 </code></pre>
 <p><strong>Note</strong>: Values marked with "(secret reference)" should use the format <code>&lt;path:secrets/path:key&gt;</code> to reference secrets stored in the Secrets Vault.</p>
 <h5 id="base-instance-values_10">Base Instance Values<a class="headerlink" href="#base-instance-values_10" title="Permanent link">¤</a></h5>
@@ -5712,6 +5729,90 @@ Service. Once this Service is removed, the AWS cloud-controller-manager
 can remove the dedicated NLB.</p>
 <p>The VPC Endpoint Service lifecycle is managed separately from this
 chart.</p>
+<h5 id="privatelink-route-hostname-and-customer-certificates">PrivateLink Route Hostname and Customer Certificates<a class="headerlink" href="#privatelink-route-hostname-and-customer-certificates" title="Permanent link">¤</a></h5>
+<p>This chart supports customer-facing hostnames and customer-managed TLS certificates for Db2 instances accessed through AWS PrivateLink.</p>
+<p>By default:
+- The Db2 Route hostname is generated automatically from the cluster domain.
+- Db2 uses a cert-manager generated certificate (<code>db2u-certificate-&lt;instance&gt;</code>).</p>
+<p>When configured, a customer may:
+- Override the Route hostname using <code>db2_route_hostname</code>.
+- Supply a customer-managed TLS certificate using <code>db2_manual_cert</code>.</p>
+<h6 id="custom-route-hostname">Custom Route Hostname<a class="headerlink" href="#custom-route-hostname" title="Permanent link">¤</a></h6>
+<pre><code class="language-yaml">db2_route_hostname: db2-manage.company.example.com
+</code></pre>
+<p>When specified:
+- <code>Route.spec.host</code> uses the configured hostname for the primary Db2 instance.
+- Standby (<code>sdb</code>) instances always keep the generated <code>reportdb-...</code> hostname, so <code>db2_route_hostname</code> is ignored for them.
+- The hostname is added to the cert-manager certificate SAN list when using the default certificate workflow.
+- Existing Route behavior is unchanged when the value is not set.</p>
+<h6 id="customer-managed-certificates">Customer-Managed Certificates<a class="headerlink" href="#customer-managed-certificates" title="Permanent link">¤</a></h6>
+<pre><code class="language-yaml">db2_manual_cert:
+  enabled: true
+  tls_crt: "&lt;path:secrets/path:db2_tls_crt&gt;"
+  tls_key: "&lt;path:secrets/path:db2_tls_key&gt;"
+  ca_crt: "&lt;path:secrets/path:db2_ca_crt&gt;"
+</code></pre>
+<p>Certificate and key material is sensitive. Store it in Secrets Manager and reference it with <code>&lt;path:secrets/path:key&gt;</code> through the GitOps secret resolution. Never commit it in plain text. When <code>enabled: true</code>, <code>tls_crt</code>, <code>tls_key</code> and <code>ca_crt</code> are all required, and rendering fails if any is missing.</p>
+<p>When <code>enabled: true</code>:
+- A Secret named <code>db2u-manual-certificate-&lt;instance&gt;</code> is created.
+- <code>Db2uInstance.spec.environment.ssl.secretName</code> references the customer certificate Secret.
+- Db2 presents the customer certificate during TLS handshakes.
+- The cert-manager <code>Issuer</code> and <code>Certificate</code> (<code>db2u-certificate-&lt;instance&gt;</code>) are not rendered.</p>
+<p>When disabled, the existing cert-manager issued certificate remains in use.</p>
+<h6 id="pem-requirements">PEM Requirements<a class="headerlink" href="#pem-requirements" title="Permanent link">¤</a></h6>
+<p>Customer certificates must be PEM encoded. The values are supplied base64-encoded in the YAML fragment written by <code>create_db2_manual_cert()</code>.</p>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Required</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>tls_crt</code></td>
+<td>Yes</td>
+<td>PEM certificate or chain, ordered leaf first, CA last</td>
+</tr>
+<tr>
+<td><code>tls_key</code></td>
+<td>Yes</td>
+<td>PEM private key</td>
+</tr>
+<tr>
+<td><code>ca_crt</code></td>
+<td>Yes (when enabled)</td>
+<td>PEM CA certificate or chain</td>
+</tr>
+</tbody>
+</table>
+<h6 id="customer-certificate-ingestion">Customer Certificate Ingestion<a class="headerlink" href="#customer-certificate-ingestion" title="Permanent link">¤</a></h6>
+<ul>
+<li>When <code>db2_manual_cert</code> is enabled, Helm rendering fails if <code>tls_crt</code>, <code>tls_key</code> or <code>ca_crt</code> is missing.</li>
+<li>The SANs must cover:</li>
+<li><code>db2_route_hostname</code></li>
+<li><code>c-&lt;db2_instance&gt;-db2u-engn-svc.&lt;namespace&gt;.svc</code></li>
+<li><code>*.c-&lt;db2_instance&gt;-db2u-engn-svc.&lt;namespace&gt;.svc</code></li>
+</ul>
+<h6 id="privatelink-access-pattern">PrivateLink Access Pattern<a class="headerlink" href="#privatelink-access-pattern" title="Permanent link">¤</a></h6>
+<p>Two TLS connection paths exist when PrivateLink is in use:</p>
+<p><strong>MAS Internal Connection</strong> — MAS connects directly using the Db2 engine service:</p>
+<pre><code>c-&lt;db2_instance&gt;-db2u-engn-svc.&lt;namespace&gt;.svc
+</code></pre>
+<p>This connection bypasses the OpenShift Router and does not use the Route hostname, but still requires MAS to trust the certificate presented by Db2.</p>
+<p><strong>Customer PrivateLink Connection</strong> — External clients connect via:</p>
+<pre><code>Customer DNS -&gt; AWS PrivateLink -&gt; OpenShift Route (TLS passthrough) -&gt; Db2
+</code></pre>
+<p>The Route performs hostname-based routing using SNI while TLS terminates directly on the Db2 engine. Because of this, the Route hostname must match the hostname used by the client.</p>
+<h6 id="certificate-renewal">Certificate Renewal<a class="headerlink" href="#certificate-renewal" title="Permanent link">¤</a></h6>
+<p>Certificate renewal is customer-managed. To rotate certificates:</p>
+<ol>
+<li>Update the certificate material.</li>
+<li>Update the GitOps configuration.</li>
+<li>Allow ArgoCD to synchronize the changes.</li>
+</ol>
+<p>This chart does not perform automatic certificate renewal.</p>
 <h5 id="db2-audit-policy">DB2 Audit Policy<a class="headerlink" href="#db2-audit-policy" title="Permanent link">¤</a></h5>
 <h6 id="when-it-is-applied">When It Is Applied<a class="headerlink" href="#when-it-is-applied" title="Permanent link">¤</a></h6>
 <p>The audit policy Job (<a href="../instance-applications/120-ibm-db2u-database/templates/08-postsync-db2-audit-policy_Job.yaml"><code>08-postsync-db2-audit-policy_Job.yaml</code></a>) runs at sync-wave <code>130</code> (after the main DB2 setup job at wave <code>129</code>) and is <strong>only created</strong> when all of the following conditions are met:</p>
@@ -5795,6 +5896,15 @@ db2_tls_version: "1.2"
 db2_table_org: ROW
 mas_application_id: manage
 cluster_domain: "&lt;path:secrets/path:cluster_domain&gt;"
+</code></pre>
+<h6 id="privatelink-with-customer-certificate">PrivateLink with Customer Certificate<a class="headerlink" href="#privatelink-with-customer-certificate" title="Permanent link">¤</a></h6>
+<pre><code class="language-yaml">db2_route_hostname: db2-manage.company.example.com
+
+db2_manual_cert:
+  enabled: true
+  tls_crt: "&lt;path:secrets/path:db2_tls_crt&gt;"
+  tls_key: "&lt;path:secrets/path:db2_tls_key&gt;"
+  ca_crt: "&lt;path:secrets/path:db2_ca_crt&gt;"
 </code></pre>
 <h6 id="with-backup-and-audit-log-upload-enabled">With backup and audit log upload enabled<a class="headerlink" href="#with-backup-and-audit-log-upload-enabled" title="Permanent link">¤</a></h6>
 <pre><code class="language-yaml">db2_namespace: db2u-manage

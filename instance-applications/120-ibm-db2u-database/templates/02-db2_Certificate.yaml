@@ -1,4 +1,4 @@
-{{- if .Values.application_admin_role }}
+{{- if and .Values.application_admin_role (not .Values.db2_manual_cert.enabled) }}
 ---
 apiVersion: cert-manager.io/v1
 kind: Certificate
@@ -25,6 +25,9 @@ spec:
     - server auth
   commonName: "db2u"
   dnsNames:
+{{- if and .Values.db2_route_hostname (not (contains "sdb" .Values.db2_instance_name)) }}
+    - "{{ .Values.db2_route_hostname }}"
+{{- end }}
     - "{{ .Values.db2_instance_name | lower }}-{{ .Values.db2_namespace }}.{{ .Values.cluster_domain }}"
     - "*.{{ .Values.db2_instance_name | lower }}-{{ .Values.db2_namespace }}.{{ .Values.cluster_domain }}"
     - "c-{{ .Values.db2_instance_name | lower }}-db2u-engn-svc.{{ .Values.db2_namespace }}.svc"

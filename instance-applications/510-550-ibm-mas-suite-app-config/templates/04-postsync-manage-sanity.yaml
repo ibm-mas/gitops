@@ -1637,7 +1637,10 @@ data:
 
         response = requests.post(url, headers=headers, json=payload, timeout=60, verify=False)
         logger.info(f"Response status: {response.status_code}")
-        assert_that(response.status_code).is_equal_to(200)
+        # Log enough to tell apart a block by an upstream proxy/WAF (e.g. Cloudflare) from an MCP server rejection
+        logger.info(f"Response headers: server={response.headers.get('server')}, cf-ray={response.headers.get('cf-ray')}, content-type={response.headers.get('content-type')}")
+        logger.info(f"Response body (first 1000 chars): {response.text[:1000]}")
+        assert_that(response.status_code).described_as(f"POST {url} did not return 200").is_equal_to(200)
 
         # Streamable HTTP may reply with plain JSON or an SSE frame ("event: message\ndata: {...}")
         body = response.text

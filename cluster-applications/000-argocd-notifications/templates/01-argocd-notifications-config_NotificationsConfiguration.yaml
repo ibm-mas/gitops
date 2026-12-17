@@ -1,0 +1,53 @@
+---
+# Adds the "Deployment Started" notification config to the NotificationsConfiguration
+# of the ArgoCD instance. The OpenShift GitOps operator owns the argocd-notifications-cm ConfigMap and
+# regenerates it from this resource, so a key written to the ConfigMap directly is reverted. The
+# resource is shared with the operator's default templates and triggers, so this chart only contributes
+# its own keys (service, templates, triggers) and relies on ServerSideApply (set on the Application) to
+# merge them without touching the other keys. It is never pruned or deleted by ArgoCD.
+#
+# - files/*.yaml        -> one entry under spec.services, named after the file
+#                          (e.g. files/service.webhook.slack.yaml -> spec.services."service.webhook.slack").
+# - files/stages/*.yaml -> one file per stage holding both its Slack template and its trigger. Each is
+#                          rendered as two entries: spec.templates."template.<stage>" and
+#                          spec.triggers."trigger.on-<stage>"
+#                          (e.g. files/stages/sync-running.yaml -> template.sync-running + trigger.on-sync-running).
+# - argocd_url          -> optional spec.context.argocdUrl, used by the templates for the link to the Application.
+# - console_url         -> optional spec.context.consoleUrl, used by the templates for the link to the OpenShift
+#                          console project of the Application's destination namespace.
+apiVersion: argoproj.io/v1alpha1
+kind: NotificationsConfiguration
+metadata:
+  name: default-notifications-configuration
+  namespace: {{ .Values.argo_namespace }}
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+spec:
+{{- if or .Values.argocd_url .Values.console_url }}
+  context:
+{{- if .Values.argocd_url }}
+    argocdUrl: {{ .Values.argocd_url | quote }}
+{{- end }}
+{{- if .Values.console_url }}
+    consoleUrl: {{ .Values.console_url | quote }}
+{{- end }}
+{{- end }}
+  services:
+{{- range $path, $_ := .Files.Glob "files/*.yaml" }}
+    {{ base $path | trimSuffix ".yaml" }}: |
+{{ $.Files.Get $path | indent 6 }}
+{{- end }}
+  templates:
+{{- range $path, $_ := .Files.Glob "files/stages/*.yaml" }}
+{{- $stage := base $path | trimSuffix ".yaml" }}
+{{- $content := $.Files.Get $path | fromYaml }}
+    template.{{ $stage }}: |
+{{ $content.template | indent 6 }}
+{{- end }}
+  triggers:
+{{- range $path, $_ := .Files.Glob "files/stages/*.yaml" }}
+{{- $stage := base $path | trimSuffix ".yaml" }}
+{{- $content := $.Files.Get $path | fromYaml }}
+    trigger.on-{{ $stage }}: |
+{{ $content.trigger | indent 6 }}
+{{- end }}

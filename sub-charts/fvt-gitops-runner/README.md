@@ -25,7 +25,7 @@ fully deployed and functioning as expected.  Results are written to MongoDB usin
 | `devops_mongo_uri` | MongoDB connection string; leave empty to skip result recording | `""` |
 | `fvt_gitops_image_repo` | Container image repository for the `fvt-gitops` test image | `private.icr.io/masdev/mas-devops/fvt-gitops` |
 | `fvt_gitops_image_tag` | Container image tag | `"latest"` |
-| `ibm_entitlement_key` | Base64-encoded Docker config JSON used to create the `ibm-entitlement` image pull secret. The parent chart fills this from `fvt_gitops.image_pull_secret`, or from `ibm_mas_suite.ibm_entitlement_key` if that is empty | `""` |
+| `ibm_entitlement_key` | Base64-encoded Docker config JSON used to create the `ibm-entitlement` image pull secret | `""` |
 | `custom_labels` | Extra labels applied to all created resources | `{}` |
 
 ## Resources Created
@@ -83,8 +83,7 @@ fvt_gitops:
 - A running MAS instance managed by this GitOps repo.
 - The `fvt-gitops` Docker image must be published and accessible from the cluster.
 - Set `ibm_entitlement_key` to create the `ibm-entitlement` image pull secret used by the Job's ServiceAccount to pull the private ICR image.
-- `private.icr.io` needs its own credential. The `cp.icr.io` entitlement key does not grant access to `masdev`. Set `fvt_gitops.image_pull_secret` in the instance-root values to a base64-encoded dockerconfigjson for `private.icr.io` with access to the `masdev` namespace.
-- `private.icr.io` is only reachable from inside IBM Cloud. Clusters outside it (for example Fyre) cannot pull from it.
+- The `ibm-entitlement` secret must include an entry for `private.icr.io` with read access to the `masdev` namespace, as well as the Artifactory and `cp.icr.io` entries.
 - MongoDB (`devops.mongo_uri`) must be set to persist test results; if omitted results are printed to the Job log only.
 
 ## Troubleshooting

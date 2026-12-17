@@ -1,4 +1,4 @@
-{{- if .Values.application_admin_role }}
+{{- if and .Values.application_admin_role (not .Values.db2_manual_cert.enabled) }}
 ---
 apiVersion: cert-manager.io/v1
 kind: Certificate
@@ -6,7 +6,7 @@ metadata:
   name: "db2u-certificate-{{ .Values.db2_instance_name }}"
   namespace: "{{ .Values.db2_namespace }}"
   annotations:
-    argocd.argoproj.io/sync-wave: "121"
+    argocd.argoproj.io/sync-wave: {{ add 121 (ternary 600 0 (contains "sdb" .Values.db2_instance_name)) | quote }}
 {{- if .Values.custom_labels }}
   labels:
 {{ .Values.custom_labels | toYaml | indent 4 }}
@@ -25,6 +25,9 @@ spec:
     - server auth
   commonName: "db2u"
   dnsNames:
+{{- if and .Values.db2_route_hostname (not (contains "sdb" .Values.db2_instance_name)) }}
+    - "{{ .Values.db2_route_hostname }}"
+{{- end }}
     - "{{ .Values.db2_instance_name | lower }}-{{ .Values.db2_namespace }}.{{ .Values.cluster_domain }}"
     - "*.{{ .Values.db2_instance_name | lower }}-{{ .Values.db2_namespace }}.{{ .Values.cluster_domain }}"
     - "c-{{ .Values.db2_instance_name | lower }}-db2u-engn-svc.{{ .Values.db2_namespace }}.svc"

@@ -6,8 +6,8 @@ metadata:
   name: "{{ .Values.db2_instance_name | lower }}"
   namespace: "{{ .Values.db2_namespace }}"
   annotations:
-    argocd.argoproj.io/sync-wave: "122"
-    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true  
+    argocd.argoproj.io/sync-wave: {{ add 122 (ternary 600 0 (contains "sdb" .Values.db2_instance_name)) | quote }}
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
 {{- if .Values.custom_labels }}
   labels:
 {{ .Values.custom_labels | toYaml | indent 4 }}
@@ -60,7 +60,14 @@ spec:
         settings:
           dftTableOrg: "{{ .Values.db2_table_org }}"
     ssl:
+{{- if .Values.db2_manual_cert.enabled }}
+{{- $_ := required "db2_manual_cert.tls_crt is required when db2_manual_cert.enabled is true" .Values.db2_manual_cert.tls_crt }}
+{{- $_ := required "db2_manual_cert.tls_key is required when db2_manual_cert.enabled is true" .Values.db2_manual_cert.tls_key }}
+{{- $_ := required "db2_manual_cert.ca_crt is required when db2_manual_cert.enabled is true" .Values.db2_manual_cert.ca_crt }}
+      secretName: "db2u-manual-certificate-{{ .Values.db2_instance_name }}"
+{{- else }}
       secretName: "db2u-certificate-{{ .Values.db2_instance_name }}"
+{{- end }}
       certLabel: "CN=db2u"
       allowSslOnly: true
     instance:
@@ -146,7 +153,7 @@ spec:
 {{- end }}
 {{- if .Values.db2_audit_logs_storage_class }}
     - name: auditlogs
-      type: template
+      type: create
       spec:
         accessModes:
           - "{{ .Values.db2_audit_logs_storage_accessmode }}"

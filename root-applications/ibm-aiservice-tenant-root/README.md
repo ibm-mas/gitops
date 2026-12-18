@@ -19,6 +19,7 @@ Manages all resources for a specific AI Service tenant, including tenant operato
 - [Values Configuration](#values-configuration)
   - [Required Values (from parent)](#required-values-from-parent)
   - [Optional Values with Defaults](#optional-values-with-defaults)
+  - [Deprovisioning](#deprovisioning)
 - [ArgoCD Applications](#argocd-applications)
   - [Role Conditions](#role-conditions)
 - [Example Configuration](#example-configuration)
@@ -121,7 +122,7 @@ The following parameters are passed from the parent AI Service Instance Root App
 
 | Parameter | Description | Source |
 |-----------|-------------|--------|
-| `auto_delete` | Enable automatic pruning of deleted resources | Passed from instance root |
+| `auto_delete` | Enable automatic pruning of deleted resources (see [Deprovisioning](#deprovisioning)) | Passed from instance root |
 | `cluster.nonshared` | Cluster non-shared flag | Passed from instance root |
 
 ### Additional Parameters
@@ -167,7 +168,20 @@ The following parameters are passed from the parent AI Service Instance Root App
 | `avp.name` | Vault plugin name | `argocd-vault-plugin-helm` |
 | `avp.values_varname` | Vault values variable name | `HELM_VALUES` |
 | `auto_delete` | Enable auto-pruning | `false` |
+| `ibm_aiservice_tenant.enable_deprovisioning` | Deprovision the tenant when its `AIServiceTenant` CR is deleted | `false` |
+| `ibm_aiservice_tenant.auto_delete` | Enable auto-pruning of this tenant's Application | `false` |
 | `cluster.url` | Kubernetes API URL | `https://kubernetes.default.svc` |
+
+### Deprovisioning
+
+To deprovision a tenant, a first PR sets `enable_deprovisioning: true` and `auto_delete: true` for the tenant, and a second PR deletes the tenant directory so that ArgoCD prunes the tenant Application. Both values default to `false`.
+
+`delete_secrets` (default `false`) is not a chart value. It is a parameter of the tenant deprovision pipeline and of `mas gitops-deprovision-aiservice-tenant --delete-secrets`:
+
+- `delete_secrets: true` only makes sense if `auto_delete: true`, otherwise the secrets of an application that still exists in ArgoCD would be deleted and it would fail to render. The command validates this and exits with an error, without deleting anything, if `auto_delete` is not `true` but `delete_secrets` is `true`.
+- `delete_secrets: true` relies on a check performed by Instana (no pods left in the tenant namespace) before the secrets are deleted, so it requires `INSTANA_URL` and `INSTANA_TOKEN` to be set. If the check cannot confirm this, the secrets are preserved.
+
+See the [`115-ibm-aiservice-tenant` README](../../instance-applications/115-ibm-aiservice-tenant/README.md#deprovisioning) for details.
 
 ## ArgoCD Applications
 

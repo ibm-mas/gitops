@@ -122,7 +122,7 @@ The following parameters are passed from the parent AI Service Instance Root App
 
 | Parameter | Description | Source |
 |-----------|-------------|--------|
-| `auto_delete` | Enable automatic pruning of deleted resources (see [Deprovisioning](#deprovisioning)) | Passed from instance root |
+| `auto_delete` | Enable automatic pruning of deleted resources | Passed from instance root |
 | `cluster.nonshared` | Cluster non-shared flag | Passed from instance root |
 
 ### Additional Parameters
@@ -169,14 +169,13 @@ The following parameters are passed from the parent AI Service Instance Root App
 | `avp.values_varname` | Vault values variable name | `HELM_VALUES` |
 | `auto_delete` | Enable auto-pruning | `false` |
 | `ibm_aiservice_tenant.enable_deprovisioning` | Deprovision the tenant when its `AIServiceTenant` CR is deleted | `false` |
-| `ibm_aiservice_tenant.auto_delete` | Enable auto-pruning of this tenant's Application | `false` |
 | `cluster.url` | Kubernetes API URL | `https://kubernetes.default.svc` |
 
 ### Deprovisioning
 
-To deprovision a tenant, a first PR sets `enable_deprovisioning: true` and `auto_delete: true` for the tenant, and a second PR deletes the tenant directory so that ArgoCD prunes the tenant Application. Both values default to `false`.
+The tenant Application uses the **Background** finalizer (`resources-finalizer.argocd.argoproj.io/background`). The `AIServiceTenant` CR is then deleted without foreground garbage collection, so the CR-owned `provision-tenant-*----apikey-secret` still exists when the tenant operator finalizer calls the AI Broker `removeTenant`.
 
-The tenant ApplicationSet uses `applicationsSync: create-update` unless `auto_delete` is enabled up the chain, so ArgoCD does not delete the tenant Application when the directory is removed. After the deprovision pipeline removes the tenant directory from git, it prints an `ACTION REQUIRED` message. Delete the applications manually in the ArgoCD UI, using the **Background** cascade option, in this order:
+ArgoCD does not delete the tenant Application when the tenant directory is removed from git. After the deprovision pipeline removes the directory, it prints an `ACTION REQUIRED` message. Delete the applications manually in the ArgoCD UI, using the **Background** cascade option, in this order:
 
 1. `ai-tenant.<cluster>.<instance>.<tenant>`
 2. `aiservice-tenant.<cluster>.<instance>.<tenant>` (only if it is still there after step 1)
@@ -185,10 +184,8 @@ With `delete_secrets: true` the pipeline then waits (up to 60 minutes) until Ins
 
 `delete_secrets` (default `false`) is not a chart value. It is a parameter of the tenant deprovision pipeline and of `mas gitops-deprovision-aiservice-tenant --delete-secrets`:
 
-- `delete_secrets: true` only makes sense if `auto_delete: true`, otherwise the secrets of an application that still exists in ArgoCD would be deleted and it would fail to render. The command validates this and exits with an error, without deleting anything, if `auto_delete` is not `true` but `delete_secrets` is `true`.
+- `delete_secrets: true` requires `auto_delete: true` in the tenant's `ibm-aiservice-tenant.yaml`. The command exits with an error, without deleting anything, otherwise.
 - `delete_secrets: true` relies on a check performed by Instana (no pods left in the tenant namespace) before the secrets are deleted, so it requires `INSTANA_URL` and `INSTANA_TOKEN` to be set. If the check cannot confirm this, the secrets are preserved.
-
-See the [`115-ibm-aiservice-tenant` README](../../instance-applications/115-ibm-aiservice-tenant/README.md#deprovisioning) for details.
 
 ## ArgoCD Applications
 

@@ -19,6 +19,7 @@ Manages all resources for a specific AI Service tenant, including tenant operato
 - [Values Configuration](#values-configuration)
   - [Required Values (from parent)](#required-values-from-parent)
   - [Optional Values with Defaults](#optional-values-with-defaults)
+  - [Deprovisioning](#deprovisioning)
 - [ArgoCD Applications](#argocd-applications)
   - [Role Conditions](#role-conditions)
 - [Example Configuration](#example-configuration)
@@ -167,7 +168,24 @@ The following parameters are passed from the parent AI Service Instance Root App
 | `avp.name` | Vault plugin name | `argocd-vault-plugin-helm` |
 | `avp.values_varname` | Vault values variable name | `HELM_VALUES` |
 | `auto_delete` | Enable auto-pruning | `false` |
+| `ibm_aiservice_tenant.enable_deprovisioning` | Deprovision the tenant when its `AIServiceTenant` CR is deleted | `false` |
 | `cluster.url` | Kubernetes API URL | `https://kubernetes.default.svc` |
+
+### Deprovisioning
+
+The tenant Application uses the **Background** finalizer (`resources-finalizer.argocd.argoproj.io/background`). The `AIServiceTenant` CR is then deleted without foreground garbage collection, so the CR-owned `provision-tenant-*----apikey-secret` still exists when the tenant operator finalizer calls the AI Broker `removeTenant`.
+
+ArgoCD does not delete the tenant Application when the tenant directory is removed from git. After the deprovision pipeline removes the directory, it prints an `ACTION REQUIRED` message. Delete the applications manually in the ArgoCD UI, using the **Background** cascade option, in this order:
+
+1. `ai-tenant.<cluster>.<instance>.<tenant>`
+2. `aiservice-tenant.<cluster>.<instance>.<tenant>` (only if it is still there after step 1)
+
+With `delete_secrets: true` the pipeline then waits (up to 60 minutes) until Instana reports no pods in the tenant namespace, and only then purges the secrets. If it times out the secrets are kept. Delete the applications and re-run the same job. On a re-run the tenant directory is already gone from git, so the `auto_delete` check is skipped and Instana alone decides.
+
+`delete_secrets` (default `false`) is not a chart value. It is a parameter of the tenant deprovision pipeline and of `mas gitops-deprovision-aiservice-tenant --delete-secrets`:
+
+- `delete_secrets: true` requires `auto_delete: true` in the tenant's `ibm-aiservice-tenant.yaml`. The command exits with an error, without deleting anything, otherwise.
+- `delete_secrets: true` relies on a check performed by Instana (no pods left in the tenant namespace) before the secrets are deleted, so it requires `INSTANA_URL` and `INSTANA_TOKEN` to be set. If the check cannot confirm this, the secrets are preserved.
 
 ## ArgoCD Applications
 

@@ -86,8 +86,8 @@ facilities_liberty_extensions_b64_secret_value: string (secret reference)
 # Application-specific workspace configuration varies by MAS app.
 # For Manage (MAS 9.0+), S3 and Cloud Object Storage (COS) regions can be configured:
 # mas_appws_spec:
+#   defaultRegion: string              # Global fallback region (mxe.defaults3region, e.g. "us-east-1"). Must be at spec level, not under settings
 #   settings:
-#     defaultRegion: string            # Global fallback region (mxe.defaults3region, e.g. "us-east-1")
 #     customizationList:
 #       - customizationArchiveName: string
 #         customizationArchiveUrl: string

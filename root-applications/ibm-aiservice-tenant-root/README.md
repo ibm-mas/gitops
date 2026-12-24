@@ -176,6 +176,13 @@ The following parameters are passed from the parent AI Service Instance Root App
 
 To deprovision a tenant, a first PR sets `enable_deprovisioning: true` and `auto_delete: true` for the tenant, and a second PR deletes the tenant directory so that ArgoCD prunes the tenant Application. Both values default to `false`.
 
+The tenant ApplicationSet uses `applicationsSync: create-update` unless `auto_delete` is enabled up the chain, so ArgoCD does not delete the tenant Application when the directory is removed. After the deprovision pipeline removes the tenant directory from git, it prints an `ACTION REQUIRED` message. Delete the applications manually in the ArgoCD UI, using the **Background** cascade option, in this order:
+
+1. `ai-tenant.<cluster>.<instance>.<tenant>`
+2. `aiservice-tenant.<cluster>.<instance>.<tenant>` (only if it is still there after step 1)
+
+With `delete_secrets: true` the pipeline then waits (up to 60 minutes) until Instana reports no pods in the tenant namespace, and only then purges the secrets. If it times out the secrets are kept. Delete the applications and re-run the same job. On a re-run the tenant directory is already gone from git, so the `auto_delete` check is skipped and Instana alone decides.
+
 `delete_secrets` (default `false`) is not a chart value. It is a parameter of the tenant deprovision pipeline and of `mas gitops-deprovision-aiservice-tenant --delete-secrets`:
 
 - `delete_secrets: true` only makes sense if `auto_delete: true`, otherwise the secrets of an application that still exists in ArgoCD would be deleted and it would fail to render. The command validates this and exits with an error, without deleting anything, if `auto_delete` is not `true` but `delete_secrets` is `true`.

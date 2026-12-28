@@ -3,7 +3,7 @@ ECR Token Updater Pod Template
 This template defines the pod specification used by both the CronJob and the initial Job
 */}}
 {{- define "ecr-token-updater.podTemplate" -}}
-{{- $_cli_image_digest := "sha256:e6c8f8a02b4bd44026dac280b1d006e60d55e15ee189fce18be7c6922879f8b6" }}
+{{- $_cli_image_digest := "sha256:366ebaefd13e316d9734a8b0527190f2f9bfefb601620cb16571e46f4b2a2059" }}
 metadata:
 {{- if .Values.custom_labels }}
   labels:

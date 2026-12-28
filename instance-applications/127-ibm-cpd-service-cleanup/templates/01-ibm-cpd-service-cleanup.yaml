@@ -18,7 +18,7 @@ Use the build/bin/set-cli-image-digest.sh script to update this value across all
 */}}
 {{- $_cli_image_digest := "sha256:e6c8f8a02b4bd44026dac280b1d006e60d55e15ee189fce18be7c6922879f8b6" }}
 {{- $sa_name := "cpd-svc-cleanup-sa" }}
-{{- $role_name := "cpd-svc-cleanup-r" }}
+{{- $cr_name := printf "cpd-svc-cleanup-cr-%s" .Values.instance_id }}
 {{- $inst_ns := .Values.cpd_instance_namespace }}
 {{- $hook_ns := printf "mas-%s-syncres" .Values.instance_id }}
 
@@ -37,11 +37,10 @@ metadata:
 {{- end }}
 
 ---
-kind: Role
+kind: ClusterRole
 apiVersion: rbac.authorization.k8s.io/v1
 metadata:
-  name: {{ $role_name }}
-  namespace: {{ $inst_ns }}
+  name: {{ $cr_name }}
   annotations:
     argocd.argoproj.io/hook: PreDelete
     argocd.argoproj.io/hook-delete-policy: HookSucceeded,HookFailed,BeforeHookCreation
@@ -77,11 +76,10 @@ rules:
       - canvasbase
 
 ---
-kind: RoleBinding
+kind: ClusterRoleBinding
 apiVersion: rbac.authorization.k8s.io/v1
 metadata:
-  name: {{ $role_name }}
-  namespace: {{ $inst_ns }}
+  name: {{ $cr_name }}
   annotations:
     argocd.argoproj.io/hook: PreDelete
     argocd.argoproj.io/hook-delete-policy: HookSucceeded,HookFailed,BeforeHookCreation
@@ -95,8 +93,8 @@ subjects:
     namespace: {{ $hook_ns }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
-  kind: Role
-  name: {{ $role_name }}
+  kind: ClusterRole
+  name: {{ $cr_name }}
 
 ---
 apiVersion: batch/v1

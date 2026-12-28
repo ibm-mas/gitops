@@ -41,20 +41,33 @@ metadata:
 {{- end }}
 
 ---
-# Instance namespace: CPD service CRs, ZenExtensions, ZenService, Ibmcpd and the common services objects
-kind: Role
+# Cluster-scoped permissions for PreDelete cleanup.
+# Defined as a ClusterRole so that hook creation does not fail with "namespace not found"
+# if the instance or operator namespaces have already been deleted.
+kind: ClusterRole
 apiVersion: rbac.authorization.k8s.io/v1
 metadata:
-  name: {{ $role_name }}
-  namespace: {{ $inst_ns }}
+  name: {{ $cr_name }}
   annotations:
     argocd.argoproj.io/hook: PreDelete
-    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    argocd.argoproj.io/hook-delete-policy: HookSucceeded,HookFailed,BeforeHookCreation
 {{- if .Values.custom_labels }}
   labels:
 {{ .Values.custom_labels | toYaml | indent 4 }}
 {{- end }}
 rules:
+  - verbs:
+      - get
+      - list
+      - watch
+      - delete
+    apiGroups:
+      - ""
+    resources:
+      - namespaces
+    resourceNames:
+      - {{ $inst_ns }}
+      - {{ $ops_ns }}
   - verbs:
       - get
       - list
@@ -95,162 +108,7 @@ rules:
       - commonservices
       - namespacescopes
       - subscriptions
-
----
-kind: RoleBinding
-apiVersion: rbac.authorization.k8s.io/v1
-metadata:
-  name: {{ $role_name }}
-  namespace: {{ $inst_ns }}
-  annotations:
-    argocd.argoproj.io/hook: PreDelete
-    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
-{{- if .Values.custom_labels }}
-  labels:
-{{ .Values.custom_labels | toYaml | indent 4 }}
-{{- end }}
-subjects:
-  - kind: ServiceAccount
-    name: {{ $sa_name }}
-    namespace: {{ $hook_ns }}
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: Role
-  name: {{ $role_name }}
-
----
-# Operators namespace: common services objects and operator Subscriptions
-kind: Role
-apiVersion: rbac.authorization.k8s.io/v1
-metadata:
-  name: {{ $role_name }}
-  namespace: {{ $ops_ns }}
-  annotations:
-    argocd.argoproj.io/hook: PreDelete
-    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
-{{- if .Values.custom_labels }}
-  labels:
-{{ .Values.custom_labels | toYaml | indent 4 }}
-{{- end }}
-rules:
-  - verbs:
-      - get
-      - list
-      - watch
-      - delete
-      - deletecollection
-      - patch
-    apiGroups:
-      - operator.ibm.com
-      - operators.coreos.com
-    resources:
-      - operandrequests
-      - operandbindinfos
-      - commonservices
-      - namespacescopes
-      - subscriptions
-
----
-kind: RoleBinding
-apiVersion: rbac.authorization.k8s.io/v1
-metadata:
-  name: {{ $role_name }}
-  namespace: {{ $ops_ns }}
-  annotations:
-    argocd.argoproj.io/hook: PreDelete
-    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
-{{- if .Values.custom_labels }}
-  labels:
-{{ .Values.custom_labels | toYaml | indent 4 }}
-{{- end }}
-subjects:
-  - kind: ServiceAccount
-    name: {{ $sa_name }}
-    namespace: {{ $hook_ns }}
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: Role
-  name: {{ $role_name }}
-
-{{- if $cs_ns }}
-
----
-# cs-control namespace: only the IBM Licensing operator Subscription and its CSV
-kind: Role
-apiVersion: rbac.authorization.k8s.io/v1
-metadata:
-  name: {{ $role_name }}
-  namespace: {{ $cs_ns }}
-  annotations:
-    argocd.argoproj.io/hook: PreDelete
-    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
-{{- if .Values.custom_labels }}
-  labels:
-{{ .Values.custom_labels | toYaml | indent 4 }}
-{{- end }}
-rules:
-  - verbs:
-      - get
-      - list
-      - watch
-      - delete
-    apiGroups:
-      - operators.coreos.com
-    resources:
-      - subscriptions
       - clusterserviceversions
-
----
-kind: RoleBinding
-apiVersion: rbac.authorization.k8s.io/v1
-metadata:
-  name: {{ $role_name }}
-  namespace: {{ $cs_ns }}
-  annotations:
-    argocd.argoproj.io/hook: PreDelete
-    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
-{{- if .Values.custom_labels }}
-  labels:
-{{ .Values.custom_labels | toYaml | indent 4 }}
-{{- end }}
-subjects:
-  - kind: ServiceAccount
-    name: {{ $sa_name }}
-    namespace: {{ $hook_ns }}
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: Role
-  name: {{ $role_name }}
-{{- end }}
-
----
-# Namespaces cannot be deleted with a Role. Limited to exactly the two namespaces of this CPD instance.
-# Also limited to the two cluster-scoped objects of this instance that nothing else removes on deprovision:
-# the Zen RSI MutatingWebhookConfiguration (created by the Zen operator) and the admin ClusterRoleBinding.
-kind: ClusterRole
-apiVersion: rbac.authorization.k8s.io/v1
-metadata:
-  name: {{ $cr_name }}
-  annotations:
-    argocd.argoproj.io/hook: PreDelete
-    argocd.argoproj.io/hook-delete-policy: HookSucceeded,HookFailed,BeforeHookCreation
-{{- if .Values.custom_labels }}
-  labels:
-{{ .Values.custom_labels | toYaml | indent 4 }}
-{{- end }}
-rules:
-  - verbs:
-      - get
-      - list
-      - watch
-      - delete
-    apiGroups:
-      - ""
-    resources:
-      - namespaces
-    resourceNames:
-      - {{ $inst_ns }}
-      - {{ $ops_ns }}
   - verbs:
       - get
       - delete

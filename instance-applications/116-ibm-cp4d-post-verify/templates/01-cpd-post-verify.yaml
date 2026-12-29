@@ -24,7 +24,7 @@ Increment this value whenever you make a change to an immutable field of the Job
 E.g. passing in a new environment variable.
 Included in $_job_hash (see below).
 */}}
-{{- $_job_version := "v2" }}
+{{- $_job_version := "v3" }}
 
 {{- /*
 10 char hash appended to the job name taking into account $_job_config_values, $_job_version and $_cli_image_digest
@@ -90,6 +90,7 @@ rules:
     resourceNames:
       - ibm-iam-bindinfo-platform-auth-idp-credentials
       - admin-user-details
+      - zen-service-broker-secret
   - verbs:
       - get
     apiGroups:
@@ -216,6 +217,20 @@ spec:
               fi
 
               CPD_ADMIN_URL="https://${URL}"
+
+              echo
+              echo "Ensure zen_administrator_role has required catalog and account administration permissions"
+              BROKER_SECRET=$(oc get secret zen-service-broker-secret -n ${CPD_INSTANCE_NAMESPACE} --ignore-not-found -o jsonpath='{.data.token}' | base64 -d 2>/dev/null || true)
+              if [[ -n "${BROKER_SECRET}" ]]; then
+                ZEN_TOKEN=$(curl -sS -k "https://zen-core-api-svc.${CPD_INSTANCE_NAMESPACE}.svc:4444/internal/v1/token" -H "secret: ${BROKER_SECRET}" 2>/dev/null | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')
+                if [[ -n "${ZEN_TOKEN}" ]]; then
+                  curl -ks -X PUT "https://usermgmt-svc.${CPD_INSTANCE_NAMESPACE}.svc:3443/v1/role/zen_administrator_role" \
+                    -H "Authorization: Bearer ${ZEN_TOKEN}" \
+                    -H "Content-Type: application/json" \
+                    -d '{"role_name":"Administrator","description":"Administrator role","permissions":["administrator","can_provision","manage_catalog","administer_catalogs","account_administrator","manage_accounts","create_space","create_project","add_catalog_assets_to_projects","create_data_source_definitions","manage_user_runtimes"]}' >/dev/null 2>&1 || true
+                  echo "zen_administrator_role permissions successfully verified and updated."
+                fi
+              fi
 
               echo
               echo

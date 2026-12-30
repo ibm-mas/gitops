@@ -25,7 +25,8 @@ E.g. passing in a new environment variable.
 Included in $_job_hash (see below).
 */}}
 
-{{- $_job_version := "v7" }}
+{{- $_job_version := "v8" }}
+
 
 
 {{- /*
@@ -243,21 +244,6 @@ spec:
                   sleep 10
                 done
 
-                echo "Ensuring admin user has updated roles in usermgmt..."
-                for attempt in $(seq 1 12); do
-                  ADMIN_UID=$(curl -ks "https://internal-nginx-svc.${CPD_INSTANCE_NAMESPACE}.svc:12443/usermgmt/v2/usermgmt/users?user_roles=zen_administrator_role&offset=0&limit=1" \
-                    -H "Authorization: Bearer ${ZEN_TOKEN}" 2>/dev/null | jq -r '.[0].uid // empty' 2>/dev/null || true)
-                  if [[ -n "${ADMIN_UID}" ]]; then
-                    USER_RESP=$(curl -ks -X PUT "https://usermgmt-svc.${CPD_INSTANCE_NAMESPACE}.svc:3443/v1/user/${ADMIN_UID}" \
-                      -H "Authorization: Bearer ${ZEN_TOKEN}" \
-                      -H "Content-Type: application/json" \
-                      -d '{"user_roles":["zen_administrator_role"]}' 2>/dev/null || true)
-                    echo "Admin user (${ADMIN_UID}) response: ${USER_RESP}"
-                    break
-                  fi
-                  echo "[${attempt}/12] Waiting for admin user in usermgmt, retrying in 5s..."
-                  sleep 5
-                done
               fi
 
               echo

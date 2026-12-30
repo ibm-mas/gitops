@@ -26,7 +26,8 @@ Included in $_job_hash (see below).
 */}}
 
 
-{{- $_job_version := "v9" }}
+{{- $_job_version := "v10" }}
+
 
 
 
@@ -226,31 +227,35 @@ spec:
               echo
               echo "Ensure zen_administrator_role has required catalog and account administration permissions"
               BROKER_SECRET=$(oc get secret zen-service-broker-secret -n ${CPD_INSTANCE_NAMESPACE} --ignore-not-found -o jsonpath='{.data.token}' | base64 -d 2>/dev/null || true)
-              if [[ -n "${BROKER_SECRET}" ]]; then
-                ZEN_TOKEN=""
-                for attempt in $(seq 1 12); do
+              ZEN_TOKEN=""
+              for attempt in $(seq 1 12); do
+                if [[ -z "${ZEN_TOKEN}" ]]; then
+                  ZEN_TOKEN=$(curl -sk -X POST "${CPD_ADMIN_URL}/icp4d-api/v1/authorize" -H "Content-Type: application/json" -d "{\"username\":\"${CPD_ADMIN_USERNAME}\",\"password\":\"${CPD_ADMIN_PASSWORD}\"}" 2>/dev/null | jq -r '.token // empty' 2>/dev/null || true)
+                fi
+                if [[ -z "${ZEN_TOKEN}" && -n "${BROKER_SECRET}" ]]; then
                   ZEN_TOKEN=$(curl -sS -k "https://zen-core-api-svc.${CPD_INSTANCE_NAMESPACE}.svc:4444/internal/v1/token" -H "secret: ${BROKER_SECRET}" 2>/dev/null | jq -r '.token // empty' 2>/dev/null || true)
-                  if [[ -n "${ZEN_TOKEN}" ]]; then
-                    echo "[${attempt}/12] Updating zen_administrator_role permissions in usermgmt..."
-                    CURRENT_ROLE=$(curl -ks "https://usermgmt-svc.${CPD_INSTANCE_NAMESPACE}.svc:3443/v1/role/zen_administrator_role" -H "Authorization: Bearer ${ZEN_TOKEN}" 2>/dev/null || true)
-                    NEW_PERMS=$(echo "${CURRENT_ROLE}" | jq -c '((.doc.permissions // .permissions // ["administrator","can_provision","manage_catalog"]) + ["account_administrator","manage_accounts"]) | unique' 2>/dev/null || true)
-                    if [[ -n "${NEW_PERMS}" && "${NEW_PERMS}" != "null" && "${NEW_PERMS}" != "[]" ]]; then
-                      ROLE_RESP=$(curl -ks -X PUT "https://usermgmt-svc.${CPD_INSTANCE_NAMESPACE}.svc:3443/v1/role/zen_administrator_role" \
-                        -H "Authorization: Bearer ${ZEN_TOKEN}" \
-                        -H "Content-Type: application/json" \
-                        -d "{\"role_name\":\"Administrator\",\"description\":\"Administrator role\",\"permissions\":${NEW_PERMS}}" 2>/dev/null || true)
-                      echo "zen_administrator_role response: ${ROLE_RESP}"
-                      if echo "${ROLE_RESP}" | grep -q '"_messageCode_":"success"'; then
-                        echo "zen_administrator_role updated successfully."
-                        break
-                      fi
+                fi
+                if [[ -n "${ZEN_TOKEN}" ]]; then
+                  echo "[${attempt}/12] Updating zen_administrator_role permissions in usermgmt..."
+                  CURRENT_ROLE=$(curl -ks "https://usermgmt-svc.${CPD_INSTANCE_NAMESPACE}.svc:3443/v1/role/zen_administrator_role" -H "Authorization: Bearer ${ZEN_TOKEN}" 2>/dev/null || true)
+                  NEW_PERMS=$(echo "${CURRENT_ROLE}" | jq -c '((.doc.permissions // .permissions // ["administrator","can_provision","manage_catalog"]) + ["account_administrator","manage_accounts"]) | unique' 2>/dev/null || true)
+                  if [[ -n "${NEW_PERMS}" && "${NEW_PERMS}" != "null" && "${NEW_PERMS}" != "[]" ]]; then
+                    ROLE_RESP=$(curl -ks -X PUT "https://usermgmt-svc.${CPD_INSTANCE_NAMESPACE}.svc:3443/v1/role/zen_administrator_role" \
+                      -H "Authorization: Bearer ${ZEN_TOKEN}" \
+                      -H "Content-Type: application/json" \
+                      -d "{\"role_name\":\"Administrator\",\"description\":\"Administrator role\",\"permissions\":${NEW_PERMS}}" 2>/dev/null || true)
+                    echo "zen_administrator_role response: ${ROLE_RESP}"
+                    if echo "${ROLE_RESP}" | grep -q '"_messageCode_":"success"'; then
+                      echo "zen_administrator_role updated successfully."
+                      break
                     fi
                   fi
-                  echo "[${attempt}/12] Waiting for usermgmt-svc to be ready, retrying in 10s..."
-                  sleep 10
-                done
-
-              fi
+                else
+                  echo "[${attempt}/12] Acquiring Zen auth token..."
+                fi
+                echo "[${attempt}/12] Waiting for usermgmt-svc to be ready, retrying in 10s..."
+                sleep 10
+              done
 
               echo
               echo

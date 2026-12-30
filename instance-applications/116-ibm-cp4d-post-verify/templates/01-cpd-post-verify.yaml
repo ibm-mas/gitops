@@ -26,7 +26,7 @@ Included in $_job_hash (see below).
 */}}
 
 
-{{- $_job_version := "v18" }}
+{{- $_job_version := "v19" }}
 
 {{- /*
 10 char hash appended to the job name taking into account $_job_config_values, $_job_version and $_cli_image_digest
@@ -251,6 +251,16 @@ spec:
                   echo "zen_administrator_role response (internal): ${ROLE_RESP}"
                   if echo "${ROLE_RESP}" | grep -q '"_messageCode_":"success"'; then
                     echo "zen_administrator_role updated successfully."
+                    USER_JSON=$(curl -ks "https://usermgmt-svc.${CPD_INSTANCE_NAMESPACE}.svc:3443/v1/user/${CPD_ADMIN_USERNAME}" -H "Authorization: Bearer ${ZEN_TOKEN}" || true)
+                    echo "Current admin user: ${USER_JSON}"
+                    UPDATED_USER=$(echo "${USER_JSON}" | jq -c '.user_roles = ((.user_roles // []) + ["zen_administrator_role","zen_user_role"] | unique)' 2>/dev/null || true)
+                    if [[ -n "${UPDATED_USER}" && "${UPDATED_USER}" != "null" ]]; then
+                      USER_RESP=$(curl -ks -X PUT "https://usermgmt-svc.${CPD_INSTANCE_NAMESPACE}.svc:3443/v1/user/${CPD_ADMIN_USERNAME}" \
+                        -H "Authorization: Bearer ${ZEN_TOKEN}" \
+                        -H "Content-Type: application/json" \
+                        -d "${UPDATED_USER}" || true)
+                      echo "Admin user update response: ${USER_RESP}"
+                    fi
                     break
                   fi
                   ROLE_RESP=$(curl -ks -X PUT "${CPD_ADMIN_URL}/usermgmt/v1/role/zen_administrator_role" \
@@ -260,6 +270,16 @@ spec:
                   echo "zen_administrator_role response (route): ${ROLE_RESP}"
                   if echo "${ROLE_RESP}" | grep -q '"_messageCode_":"success"'; then
                     echo "zen_administrator_role updated successfully via route."
+                    USER_JSON=$(curl -ks "${CPD_ADMIN_URL}/usermgmt/v1/user/${CPD_ADMIN_USERNAME}" -H "Authorization: Bearer ${ZEN_TOKEN}" || true)
+                    echo "Current admin user: ${USER_JSON}"
+                    UPDATED_USER=$(echo "${USER_JSON}" | jq -c '.user_roles = ((.user_roles // []) + ["zen_administrator_role","zen_user_role"] | unique)' 2>/dev/null || true)
+                    if [[ -n "${UPDATED_USER}" && "${UPDATED_USER}" != "null" ]]; then
+                      USER_RESP=$(curl -ks -X PUT "${CPD_ADMIN_URL}/usermgmt/v1/user/${CPD_ADMIN_USERNAME}" \
+                        -H "Authorization: Bearer ${ZEN_TOKEN}" \
+                        -H "Content-Type: application/json" \
+                        -d "${UPDATED_USER}" || true)
+                      echo "Admin user update response: ${USER_RESP}"
+                    fi
                     break
                   fi
                 else

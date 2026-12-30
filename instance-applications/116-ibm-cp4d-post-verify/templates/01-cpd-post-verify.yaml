@@ -230,6 +230,16 @@ spec:
                     -H "Content-Type: application/json" \
                     -d '{"role_name":"Administrator","description":"Administrator role","permissions":["administrator","can_provision","manage_catalog","administer_catalogs","account_administrator","manage_accounts","create_space","create_project","add_catalog_assets_to_projects","create_data_source_definitions","manage_user_runtimes"]}' 2>/dev/null || true)
                   echo "zen_administrator_role response: ${ROLE_RESP}"
+
+                  echo "Ensuring admin user has updated roles in usermgmt..."
+                  ADMIN_UID=$(curl -ks "https://internal-nginx-svc.${CPD_INSTANCE_NAMESPACE}.svc:12443/usermgmt/v2/usermgmt/users?user_roles=zen_administrator_role&offset=0&limit=1" \
+                    -H "Authorization: Bearer ${ZEN_TOKEN}" 2>/dev/null | jq -r '.[0].uid // empty' 2>/dev/null || true)
+                  if [[ -n "${ADMIN_UID}" ]]; then
+                    curl -ks -X PUT "https://usermgmt-svc.${CPD_INSTANCE_NAMESPACE}.svc:3443/v1/user/${ADMIN_UID}" \
+                      -H "Authorization: Bearer ${ZEN_TOKEN}" \
+                      -H "Content-Type: application/json" \
+                      -d '{"user_roles":["zen_administrator_role"]}' >/dev/null 2>&1 || true
+                  fi
                 fi
               fi
 

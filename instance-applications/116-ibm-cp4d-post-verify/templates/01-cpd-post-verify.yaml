@@ -26,7 +26,9 @@ Included in $_job_hash (see below).
 */}}
 
 
-{{- $_job_version := "v11" }}
+
+{{- $_job_version := "v14" }}
+
 
 
 
@@ -238,11 +240,35 @@ spec:
                 fi
                 if [[ -n "${ZEN_TOKEN}" ]]; then
                   echo "[${attempt}/12] Updating zen_administrator_role permissions in usermgmt..."
+                  KNOWN_PERMS_RAW=$(curl -ks "https://usermgmt-svc.${CPD_INSTANCE_NAMESPACE}.svc:3443/v1/permissions" -H "Authorization: Bearer ${ZEN_TOKEN}" || true)
+                  echo "Platform known permissions: ${KNOWN_PERMS_RAW}"
                   CURRENT_ROLE=$(curl -ks "https://usermgmt-svc.${CPD_INSTANCE_NAMESPACE}.svc:3443/v1/role/zen_administrator_role" -H "Authorization: Bearer ${ZEN_TOKEN}" || true)
-                  NEW_PERMS=$(echo "${CURRENT_ROLE}" | jq -c '((.doc.permissions // .permissions // ["administrator","can_provision","manage_catalog"]) + ["account_administrator","manage_accounts"]) | unique' 2>/dev/null || echo '["administrator","can_provision","manage_catalog","account_administrator","manage_accounts"]')
-                  if [[ -z "${NEW_PERMS}" || "${NEW_PERMS}" == "null" || "${NEW_PERMS}" == "[]" ]]; then
-                    NEW_PERMS='["administrator","can_provision","manage_catalog","account_administrator","manage_accounts"]'
+                  echo "Current zen_administrator_role: ${CURRENT_ROLE}"
+                  KNOWN_IDS=$(echo "${KNOWN_PERMS_RAW}" | jq -c '[
+                    if type == "array" then
+                      .[] | if type == "object" then (.id // .permission_id // .permissionId) else . end
+                    elif type == "object" then
+                      ((.permissions[]? | if type == "object" then (.id // .permission_id // .permissionId) else . end) // (.doc[]? | .id))
+                    else
+                      empty
+                    end
+                  ] | map(select(. != null and . != "" and . != "<no value>")) | unique' 2>/dev/null || true)
+                  CURRENT_IDS=$(echo "${CURRENT_ROLE}" | jq -c '[
+                    (.doc.permissions // .permissions // .role.permissions // []) |
+                    if type == "array" then
+                      .[] | if type == "object" then (.id // .permission_id // .permissionId) else . end
+                    else
+                      empty
+                    end
+                  ] | map(select(. != null and . != "" and . != "<no value>")) | unique' 2>/dev/null || true)
+                  if [[ -n "${KNOWN_IDS}" && "${KNOWN_IDS}" != "[]" && "${KNOWN_IDS}" != "null" ]]; then
+                    NEW_PERMS=$(echo "${KNOWN_IDS}" | jq -c --argjson curr "${CURRENT_IDS:-[]}" '($curr + .) | map(select(. != null and . != "" and . != "<no value>")) | unique' 2>/dev/null || true)
+                  elif [[ -n "${CURRENT_IDS}" && "${CURRENT_IDS}" != "[]" && "${CURRENT_IDS}" != "null" ]]; then
+                    NEW_PERMS="${CURRENT_IDS}"
+                  else
+                    NEW_PERMS='["administrator","can_provision","manage_user_profiles","manage_roles","manage_groups","manage_service_instances","manage_platform","manage_storage_volumes","view_platform_status","manage_accounts","account_administrator"]'
                   fi
+                  echo "Applying full set of valid permissions to zen_administrator_role: ${NEW_PERMS}"
                   ROLE_RESP=$(curl -ks -X PUT "https://usermgmt-svc.${CPD_INSTANCE_NAMESPACE}.svc:3443/v1/role/zen_administrator_role" \
                     -H "Authorization: Bearer ${ZEN_TOKEN}" \
                     -H "Content-Type: application/json" \

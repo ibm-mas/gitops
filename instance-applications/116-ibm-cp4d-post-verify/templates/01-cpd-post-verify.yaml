@@ -26,7 +26,7 @@ Included in $_job_hash (see below).
 */}}
 
 
-{{- $_job_version := "v15" }}
+{{- $_job_version := "v16" }}
 
 {{- /*
 10 char hash appended to the job name taking into account $_job_config_values, $_job_version and $_cli_image_digest
@@ -236,11 +236,11 @@ spec:
                   ALL_ROLES=$(curl -ks "https://usermgmt-svc.${CPD_INSTANCE_NAMESPACE}.svc:3443/v1/roles" -H "Authorization: Bearer ${ZEN_TOKEN}" || true)
                   echo "All usermgmt roles: ${ALL_ROLES}"
                   CURRENT_PERMS=$(echo "${ALL_ROLES}" | jq -c '[
-                    (.roles[]? | select(.role_name == "Administrator" or .id == "zen_administrator_role" or .role_id == "zen_administrator_role") | (.doc.permissions // .permissions // []))[]? |
+                    ((.rows // .roles // [])[] | select(.id == "zen_administrator_role" or .doc.role_name == "Administrator" or .key == "zen_administrator_role" or .role_name == "Administrator") | (.doc.permissions // .permissions // []))[]? |
                     if type == "object" then (.id // .permission_id // .permissionId) else . end
                   ] | map(select(. != null and . != "" and . != "<no value>")) | unique' 2>/dev/null || true)
                   if [[ -z "${CURRENT_PERMS}" || "${CURRENT_PERMS}" == "[]" || "${CURRENT_PERMS}" == "null" ]]; then
-                    CURRENT_PERMS='["administrator","can_provision","manage_user_profiles","manage_roles","manage_groups","manage_service_instances","manage_platform_roles","manage_platform_health","view_platform_health","manage_vaults_and_secrets","share_secrets","add_vaults","manage_data_planes","view_data_planes","manage_physical_locations","view_physical_locations","manage_user_runtimes","manage_configurations"]'
+                    CURRENT_PERMS='["administrator","can_provision","manage_catalog","create_space","create_project"]'
                   fi
                   NEW_PERMS=$(echo "${CURRENT_PERMS}" | jq -c '(. + ["manage_accounts"]) | unique' 2>/dev/null || echo "${CURRENT_PERMS}")
                   echo "Applying merged permissions to zen_administrator_role: ${NEW_PERMS}"

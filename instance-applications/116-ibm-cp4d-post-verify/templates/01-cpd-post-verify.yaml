@@ -27,7 +27,8 @@ Included in $_job_hash (see below).
 
 
 
-{{- $_job_version := "v16" }}
+{{- $_job_version := "v17" }}
+
 
 
 
@@ -239,11 +240,11 @@ spec:
                   ALL_ROLES=$(curl -ks "https://usermgmt-svc.${CPD_INSTANCE_NAMESPACE}.svc:3443/v1/roles" -H "Authorization: Bearer ${ZEN_TOKEN}" || true)
                   echo "All usermgmt roles: ${ALL_ROLES}"
                   CURRENT_PERMS=$(echo "${ALL_ROLES}" | jq -c '[
-                    ((.rows // .roles // [])[] | select(.id == "zen_administrator_role" or .doc.role_name == "Administrator" or .key == "zen_administrator_role" or .role_name == "Administrator") | (.doc.permissions // .permissions // []))[]? |
+                    .rows[]?.doc?.permissions[]? |
                     if type == "object" then (.id // .permission_id // .permissionId) else . end
                   ] | map(select(. != null and . != "" and . != "<no value>")) | unique' 2>/dev/null || true)
                   if [[ -z "${CURRENT_PERMS}" || "${CURRENT_PERMS}" == "[]" || "${CURRENT_PERMS}" == "null" ]]; then
-                    CURRENT_PERMS='["administrator","can_provision","manage_catalog","create_space","create_project"]'
+                    CURRENT_PERMS='["administrator","can_provision","manage_catalog","access_catalog","create_space","create_project"]'
                   fi
                   NEW_PERMS=$(echo "${CURRENT_PERMS}" | jq -c '(. + ["manage_accounts"]) | unique' 2>/dev/null || echo "${CURRENT_PERMS}")
                   echo "Applying merged permissions to zen_administrator_role: ${NEW_PERMS}"
@@ -254,6 +255,10 @@ spec:
                   echo "zen_administrator_role response (internal): ${ROLE_RESP}"
                   if echo "${ROLE_RESP}" | grep -q '"_messageCode_":"success"'; then
                     echo "zen_administrator_role updated successfully."
+                    curl -ks -X PUT "https://usermgmt-svc.${CPD_INSTANCE_NAMESPACE}.svc:3443/v1/user/${CPD_ADMIN_USERNAME}" \
+                      -H "Authorization: Bearer ${ZEN_TOKEN}" \
+                      -H "Content-Type: application/json" \
+                      -d "{\"user_roles\":[\"zen_administrator_role\",\"zen_user_role\"]}" 2>/dev/null || true
                     break
                   fi
                   ROLE_RESP=$(curl -ks -X PUT "${CPD_ADMIN_URL}/usermgmt/v1/role/zen_administrator_role" \
@@ -263,6 +268,10 @@ spec:
                   echo "zen_administrator_role response (route): ${ROLE_RESP}"
                   if echo "${ROLE_RESP}" | grep -q '"_messageCode_":"success"'; then
                     echo "zen_administrator_role updated successfully via route."
+                    curl -ks -X PUT "${CPD_ADMIN_URL}/usermgmt/v1/user/${CPD_ADMIN_USERNAME}" \
+                      -H "Authorization: Bearer ${ZEN_TOKEN}" \
+                      -H "Content-Type: application/json" \
+                      -d "{\"user_roles\":[\"zen_administrator_role\",\"zen_user_role\"]}" 2>/dev/null || true
                     break
                   fi
                 else

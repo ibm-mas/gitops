@@ -1,0 +1,177 @@
+{{- if .Values.application_admin_role }}
+{{- if eq .Values.mas_app_id "manage" }}
+{{- if .Values.manage_attachments_secret_name }}
+
+{{- /*
+Use the build/bin/set-cli-image-digest.sh script to update this value across all charts.
+*/}}
+{{- $_cli_image_digest := "sha256:e6c8f8a02b4bd44026dac280b1d006e60d55e15ee189fce18be7c6922879f8b6" }}
+
+{{ $ns         := .Values.mas_app_namespace }}
+{{ $prefix     := printf "presync-doclinks-crd-%s" .Values.mas_workspace_id }}
+{{ $np_name    := printf "%s-np" $prefix }}
+{{ $sa_name    := printf "%s-sa" $prefix }}
+{{ $crole_name := printf "presync-doclinks-crd-%s-crole" $ns }}
+{{ $crb_name   := printf "presync-doclinks-crd-%s-crb" $ns }}
+{{ $job_name   := printf "%s-job" $prefix }}
+
+---
+# Permit outbound communication by the Job pod to the Kubernetes API
+kind: NetworkPolicy
+apiVersion: networking.k8s.io/v1
+metadata:
+  name: {{ $np_name }}
+  namespace: {{ $ns }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "599"
+    argocd.argoproj.io/hook: PreSync
+    argocd.argoproj.io/hook-delete-policy: HookSucceeded,BeforeHookCreation
+{{- if .Values.custom_labels }}
+  labels:
+{{ .Values.custom_labels | toYaml | indent 4 }}
+{{- end }}
+spec:
+  podSelector:
+    matchLabels:
+      app: {{ $job_name }}
+  egress:
+    - {}
+  policyTypes:
+    - Egress
+
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $sa_name }}
+  namespace: {{ $ns }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "599"
+    argocd.argoproj.io/hook: PreSync
+    argocd.argoproj.io/hook-delete-policy: HookSucceeded,BeforeHookCreation
+{{- if .Values.custom_labels }}
+  labels:
+{{ .Values.custom_labels | toYaml | indent 4 }}
+{{- end }}
+
+---
+# ClusterRole to read the ManageWorkspace CRD schema
+kind: ClusterRole
+apiVersion: rbac.authorization.k8s.io/v1
+metadata:
+  name: {{ $crole_name }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "599"
+    argocd.argoproj.io/hook: PreSync
+    argocd.argoproj.io/hook-delete-policy: HookSucceeded,BeforeHookCreation
+{{- if .Values.custom_labels }}
+  labels:
+{{ .Values.custom_labels | toYaml | indent 4 }}
+{{- end }}
+rules:
+  - apiGroups:
+      - apiextensions.k8s.io
+    resources:
+      - customresourcedefinitions
+    resourceNames:
+      - manageworkspaces.apps.mas.ibm.com
+    verbs:
+      - get
+
+---
+kind: ClusterRoleBinding
+apiVersion: rbac.authorization.k8s.io/v1
+metadata:
+  name: {{ $crb_name }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "599"
+    argocd.argoproj.io/hook: PreSync
+    argocd.argoproj.io/hook-delete-policy: HookSucceeded,BeforeHookCreation
+{{- if .Values.custom_labels }}
+  labels:
+{{ .Values.custom_labels | toYaml | indent 4 }}
+{{- end }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $sa_name }}
+    namespace: {{ $ns }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $crole_name }}
+
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $job_name }}
+  namespace: {{ $ns }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "599"
+    argocd.argoproj.io/hook: PreSync
+    argocd.argoproj.io/hook-delete-policy: HookSucceeded,BeforeHookCreation
+{{- if .Values.custom_labels }}
+  labels:
+{{ .Values.custom_labels | toYaml | indent 4 }}
+{{- end }}
+spec:
+  backoffLimit: 0
+  template:
+    metadata:
+      labels:
+        app: {{ $job_name }}
+{{- if .Values.custom_labels }}
+{{ .Values.custom_labels | toYaml | indent 8 }}
+{{- end }}
+    spec:
+      serviceAccountName: {{ $sa_name }}
+      restartPolicy: Never
+      containers:
+        - name: check-crd
+          image: {{ .Values.cli_image_repo | default "quay.io/ibmmas/cli" }}@{{ $_cli_image_digest }}
+          imagePullPolicy: IfNotPresent
+          resources:
+            limits:
+              cpu: 200m
+              memory: 256Mi
+            requests:
+              cpu: 10m
+              memory: 64Mi
+          command:
+            - /bin/sh
+            - -c
+            - |
+              set -e
+              echo "Checking manageworkspaces.apps.mas.ibm.com CRD for spec.settings.deployment.doclinksSecret..."
+              oc get crd manageworkspaces.apps.mas.ibm.com -o json | python3 -c "
+              import sys, json
+              crd = json.load(sys.stdin)
+              versions = [v for v in crd.get('spec', {}).get('versions', []) if v.get('served', True)]
+              if not versions:
+                  print('ERROR: No served versions found on manageworkspaces.apps.mas.ibm.com CRD', file=sys.stderr)
+                  sys.exit(1)
+              for v in versions:
+                  dep_props = (
+                      v.get('schema', {})
+                       .get('openAPIV3Schema', {})
+                       .get('properties', {})
+                       .get('spec', {})
+                       .get('properties', {})
+                       .get('settings', {})
+                       .get('properties', {})
+                       .get('deployment', {})
+                       .get('properties', {})
+                  )
+                  if 'doclinksSecret' not in dep_props:
+                      print(
+                          f'ERROR: ManageWorkspace CRD version {v.get(\"name\")} does not define '
+                          'spec.settings.deployment.doclinksSecret. Aborting sync to prevent silent '
+                          'pruning of doclinksSecret and loss of attachment credentials.',
+                          file=sys.stderr,
+                      )
+                      sys.exit(1)
+              print('OK: doclinksSecret is present in ManageWorkspace CRD schema.')
+              "
+{{- end }}
+{{- end }}
+{{- end }}
